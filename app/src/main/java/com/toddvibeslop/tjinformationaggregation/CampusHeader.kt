@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.EventNote
 import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
@@ -28,11 +29,15 @@ import top.yukonga.miuix.kmp.icon.extended.More
 import top.yukonga.miuix.kmp.icon.extended.Import
 import top.yukonga.miuix.kmp.theme.miuixShape
 
+internal enum class HeaderMenu { Import, More }
+
 @Composable
 internal fun CampusHeader(
     pager: PagerState, layer: GraphicsLayer, compact: Boolean, weeks: PagerState, menu: Boolean,
-    onAnchor: (Rect) -> Unit, open: () -> Unit
+    open: (HeaderMenu, Rect) -> Unit
 ) {
+    var importRect by remember { mutableStateOf(Rect.Zero) }
+    var moreRect by remember { mutableStateOf(Rect.Zero) }
     val extra = if (compact || pager.currentPage == 0) 0.dp else 68.dp
     Box(Modifier.fillMaxWidth()) {
         Frost(layer, Modifier.matchParentSize(), header = true)
@@ -45,15 +50,15 @@ internal fun CampusHeader(
                     val showImport by remember { derivedStateOf { pager.currentPage + pager.currentPageOffsetFraction < 1f } }
                     val showMore by remember { derivedStateOf { pager.currentPage + pager.currentPageOffsetFraction < 3f } }
                     if (showImport) {
-                        HyperChip("导入", Modifier.onGloballyPositioned { onAnchor(it.boundsInRoot()) }
+                        HyperChip("导入", Modifier.onGloballyPositioned { importRect = it.boundsInRoot() }
                             .graphicsLayer {
                                 alpha = if (menu) 0f else (1f - pager.currentPage - pager.currentPageOffsetFraction).coerceIn(0f, 1f)
-                            }, icon = MiuixIcons.Import, click = open)
+                            }, icon = MiuixIcons.Import) { open(HeaderMenu.Import, importRect) }
                     }
                     if (showMore) {
-                        HyperChip("更多", Modifier.graphicsLayer {
+                        HyperChip("更多", Modifier.onGloballyPositioned { moreRect = it.boundsInRoot() }.graphicsLayer {
                             alpha = if (menu) 0f else (3f - pager.currentPage - pager.currentPageOffsetFraction).coerceIn(0f, 1f)
-                        }, icon = MiuixIcons.More) { /* Reserved for per-page actions. */ }
+                        }, icon = MiuixIcons.More) { if (pager.currentPage == 0) open(HeaderMenu.More, moreRect) }
                     }
                 }
             }
@@ -78,9 +83,13 @@ private fun HorizontalTitles(pager: PagerState, extra: Dp) {
 }
 
 @Composable
-internal fun ImportMenu(
+internal fun ScheduleMenu(
+    kind: HeaderMenu,
     layer: GraphicsLayer, source: Rect, closing: Boolean, dismiss: () -> Unit, dismissed: () -> Unit
 ) {
+    val importing = kind == HeaderMenu.Import
+    val items = if (importing) listOf("导入课程" to Icons.Outlined.School, "导入考试" to Icons.AutoMirrored.Outlined.EventNote)
+        else listOf("课程设置" to Icons.Outlined.Settings)
     BackHandler(onBack = dismiss)
     val progress = remember { Animatable(0f, visibilityThreshold = .001f) }
     LaunchedEffect(closing) {
@@ -97,7 +106,7 @@ internal fun ImportMenu(
     BoxWithConstraints(Modifier.fillMaxSize().navigationBarsPadding().padding(top = top, start = 12.dp, end = 12.dp)) {
         val scale = density.fontScale.coerceIn(1f, 1.5f)
         val width = minOf(maxWidth, 192.dp * scale)
-        val height = minOf(maxHeight, 116.dp * scale)
+        val height = minOf(maxHeight, (16 + 50 * items.size).dp * scale)
         val center = with(density) { androidx.compose.ui.geometry.Offset(
             (12.dp + maxWidth - width / 2).toPx(), (top + height / 2).toPx()) }
         Box(Modifier.align(Alignment.TopEnd).size(width, height).graphicsLayer {
@@ -106,7 +115,7 @@ internal fun ImportMenu(
             translationY = (source.center.y - center.y) * (1f - Motion.lift(p, .95f))
             scaleX = p + (1f - p) * source.width / size.width.coerceAtLeast(1f)
             scaleY = p + (1f - p) * source.height / size.height.coerceAtLeast(1f)
-        }.semantics { paneTitle = "导入" }, contentAlignment = Alignment.Center) {
+        }.semantics { paneTitle = if (importing) "导入" else "更多" }, contentAlignment = Alignment.Center) {
             Box(Modifier.matchParentSize().graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
                 .dropShadow(shape, Shadow(24.dp, shade, (-2).dp, DpOffset(0.dp, 4.dp))))
             Box(Modifier.matchParentSize().graphicsLayer {
@@ -122,7 +131,7 @@ internal fun ImportMenu(
                     renderEffect = if (android.os.Build.VERSION.SDK_INT >= 31 && blur >= 1f)
                         BlurEffect(blur, blur, TileMode.Clamp) else null
                 }.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
-                    listOf("导入课程" to Icons.Outlined.School, "导入考试" to Icons.AutoMirrored.Outlined.EventNote).forEach { (label, icon) ->
+                    items.forEach { (label, icon) ->
                         Row(Modifier.fillMaxWidth().heightIn(min = 50.dp * scale).press(click = dismiss)
                             .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -131,7 +140,7 @@ internal fun ImportMenu(
                         }
                     }
                 }
-                Icon(MiuixIcons.Import, null, Modifier.fillMaxSize(.55f).graphicsLayer {
+                Icon(if (importing) MiuixIcons.Import else MiuixIcons.More, null, Modifier.fillMaxSize(.55f).graphicsLayer {
                     alpha = 1f - Motion.reveal(progress.value, .01f, .18f)
                 }, tint = scheme.onSurface)
                 Box(Modifier.matchParentSize().graphicsLayer { alpha = Motion.reveal(progress.value, .38f, .78f) }.edge(shape))

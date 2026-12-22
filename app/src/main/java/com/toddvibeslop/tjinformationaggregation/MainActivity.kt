@@ -44,7 +44,7 @@ internal enum class Section(val title: String, val icon: ImageVector, val headli
     Schedule("课表", Icons.Filled.CalendarMonth, ""),
     Notices("通知", Icons.Filled.Notifications, "通知尚未开放", "将汇总学校与课程平台的消息"),
     More("其他", Icons.Filled.GridView, "暂无其他功能"),
-    Profile("我的", Icons.Filled.Person, "个人设置尚未开放", "将支持管理账户与同步设置")
+    Profile("我的", Icons.Filled.Person, "账户登录", "暂未开放")
 }
 
 @Composable
@@ -65,29 +65,32 @@ private fun CampusApp() {
         val blur by animateDpAsState(if (selected != null && !dismissing) 12.dp else 0.dp, Motion.settle())
         val layer = rememberGraphicsLayer()
         var anchor by remember { mutableStateOf(Rect.Zero) }
-        var menu by remember { mutableStateOf(false) }
+        var menu by remember { mutableStateOf<HeaderMenu?>(null) }
         var closing by remember { mutableStateOf(false) }
         val compact = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() < 560.dp }
         Box(Modifier.fillMaxSize().background(colors.background).blur(blur)) {
             HorizontalPager(
                 pager, Modifier.fillMaxSize().capture(layer),
                 flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = Motion.paging),
-                userScrollEnabled = !menu && pager.settledPage != 0
+                userScrollEnabled = menu == null && pager.settledPage != 0
             ) { index ->
                 if (index == 0) Schedule(weeks, today) { selected = it }
                 else Placeholder(Section.entries[index], compact)
             }
-            CampusHeader(pager, layer, compact, weeks, menu, { anchor = it }) {
-                if (!pager.isScrollInProgress) menu = true
+            CampusHeader(pager, layer, compact, weeks, menu != null) { kind, bounds ->
+                if (!pager.isScrollInProgress) {
+                    anchor = bounds
+                    menu = kind
+                }
             }
             Box(Modifier.align(Alignment.BottomCenter).padding(bottom = maxOf(
                 24.dp, WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             ))) {
                 CampusDock(layer, pager)
             }
-            if (menu) {
-                ImportMenu(layer, anchor, closing, dismiss = { closing = true }) {
-                    menu = false
+            menu?.let { kind ->
+                ScheduleMenu(kind, layer, anchor, closing, dismiss = { closing = true }) {
+                    menu = null
                     closing = false
                 }
             }
@@ -106,6 +109,18 @@ private fun Placeholder(section: Section, compact: Boolean) {
     val colors = MiuixTheme.colorScheme
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())
         .padding(horizontal = 24.dp).padding(top = if (compact) 56.dp else 124.dp, bottom = 80.dp)) {
+        if (section == Section.Profile) {
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp)
+                .background(colors.surfaceContainer, RoundedCornerShape(24.dp))
+                .press { /* 登录待接入 */ }.padding(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(section.icon, null, Modifier.size(28.dp), tint = colors.onSurface)
+                Text(section.headline, Modifier.weight(1f), color = colors.onSurface, style = fonts.body1)
+                Text(section.hint, color = colors.onSurfaceVariantSummary, style = fonts.body2)
+            }
+            return@Column
+        }
         Spacer(Modifier.weight(1f))
         Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             val paper = RoundedCornerShape(16.dp)
