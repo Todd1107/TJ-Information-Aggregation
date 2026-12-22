@@ -96,7 +96,15 @@ fun Modifier.capture(layer: GraphicsLayer, sampleBackdrop: () -> Boolean) = draw
 }
 
 @Composable
-fun Frost(layer: GraphicsLayer, modifier: Modifier, header: Boolean = false, glass: Color = scheme.surfaceVariant, opacity: Float = .70f, sampleBackdrop: () -> Boolean = { true }) {
+fun Frost(
+    layer: GraphicsLayer,
+    modifier: Modifier,
+    header: Boolean = false,
+    glass: Color = scheme.surfaceVariant,
+    opacity: Float = .70f,
+    blurRadius: Dp = if (header) 80.dp else 24.dp,
+    sampleBackdrop: () -> Boolean = { true },
+) {
     val sample by rememberUpdatedState(sampleBackdrop)
     val live by remember { derivedStateOf { sample() } }
     if (!live) {
@@ -115,7 +123,7 @@ fun Frost(layer: GraphicsLayer, modifier: Modifier, header: Boolean = false, gla
             drawRect(tint)
             if (header) drawRect(mask, blendMode = BlendMode.DstIn)
         }) {
-        Canvas(Modifier.matchParentSize().blur(if (header) 80.dp else 24.dp)) {
+        Canvas(Modifier.matchParentSize().blur(blurRadius)) {
             if (android.os.Build.VERSION.SDK_INT >= 31) {
                 drawContext.canvas.save()
                 if (!header) drawContext.canvas.translate(-origin.x, -origin.y)
