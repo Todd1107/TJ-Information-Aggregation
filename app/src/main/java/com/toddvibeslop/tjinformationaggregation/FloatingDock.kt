@@ -1,7 +1,9 @@
 package com.toddvibeslop.tjinformationaggregation
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -39,39 +41,43 @@ fun Modifier.floatingSurface(): Modifier {
 }
 
 @Composable
-internal fun CampusDock(layer: GraphicsLayer, pager: PagerState) {
+internal fun CampusDock(layer: GraphicsLayer, pager: PagerState, weeks: PagerState) {
     val scope = rememberCoroutineScope()
     var navigation by remember { mutableStateOf<Job?>(null) }
-    var destination by remember { mutableStateOf<Int?>(null) }
+    var pressed by remember { mutableStateOf(false) }
     var finger by remember { mutableStateOf<Float?>(null) }
     val dark = isSystemInDarkTheme()
 
     fun select(index: Int) {
         navigation?.cancel()
-        destination = index
         navigation = scope.launch(start = CoroutineStart.LAZY) {
-            try {
-                pager.animateScrollToPage(index, animationSpec = Motion.paging)
-            } finally {
-                if (navigation === coroutineContext[Job]) destination = null
+            pager.scroll {
+                val pages = pager.getOffsetDistanceInPages(index)
+                if (abs(pages) < .001f) return@scroll
+                val pageStride = pager.layoutInfo.pageSize + pager.layoutInfo.pageSpacing
+                if (pageStride <= 0) return@scroll
+                with(pager) { updateTargetPage(index) }
+                var moved = 0f
+                animate(
+                    initialValue = 0f,
+                    targetValue = pages * pageStride,
+                    animationSpec = tween((230 + abs(pages) * 105).toInt(), easing = FastOutSlowInEasing),
+                ) { offset, _ -> moved += scrollBy(offset - moved) }
+                with(pager) { updateCurrentPage(index) }
             }
         }
         navigation?.start()
     }
     val go by rememberUpdatedState(::select)
-    val touched = finger
-    val followPager = touched == null && destination == null && pager.isScrollInProgress
-    val target = touched ?: destination?.toFloat() ?: pager.currentPage.toFloat()
-    val animatedTravel by animateFloatAsState(target, when {
-        touched != null -> Motion.touch()
-        destination != null -> Motion.release()
-        followPager -> snap()
-        else -> Motion.settle()
-    })
-    // Read the fractional scroll offset only in the draw phase.
-    fun travel() = if (followPager) pager.currentPage + pager.currentPageOffsetFraction else animatedTravel
-    val pressure by animateFloatAsState(if (touched != null) 1f else 0f,
-        if (touched != null) Motion.touch() else Motion.release())
+    // Pager movement and the selection pill share one fractional position.
+    val dragWeight by animateFloatAsState(if (finger != null) 1f else 0f, Motion.release())
+    var lastDrag by remember { mutableStateOf(0f) }
+    fun travel(): Float {
+        val page = pager.currentPage + pager.currentPageOffsetFraction
+        return page + (lastDrag - page) * dragWeight
+    }
+    val pressure by animateFloatAsState(if (pressed) 1f else 0f,
+        if (pressed) Motion.touch() else Motion.release())
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         val width = minOf(maxWidth * .87f, 328.dp)
         Box(Modifier.width(width)) {
@@ -82,8 +88,8 @@ internal fun CampusDock(layer: GraphicsLayer, pager: PagerState) {
                         down.consume()
                         val widthPx = size.width.toFloat()
                         val heightPx = size.height.toFloat()
-                        fun update(x: Float) { finger = dockPosition(x / widthPx) }
-                        update(down.position.x)
+                        pressed = true
+                        var dragging = false
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
@@ -92,7 +98,11 @@ internal fun CampusDock(layer: GraphicsLayer, pager: PagerState) {
                                 val (x, y) = change.position
                                 change.consume()
                                 if (y !in -heightPx..heightPx * 2 || x !in -heightPx..widthPx + heightPx) break
-                                update(x)
+                                if (change.pressed && (dragging || abs(x - down.position.x) >= viewConfiguration.touchSlop)) {
+                                    dragging = true
+                                    lastDrag = dockPosition(x / widthPx)
+                                    finger = lastDrag
+                                }
                                 if (!change.pressed) {
                                     go(dockPosition(x / widthPx).roundToInt())
                                     break
@@ -100,10 +110,11 @@ internal fun CampusDock(layer: GraphicsLayer, pager: PagerState) {
                             }
                         } finally {
                             finger = null
+                            pressed = false
                         }
                     }
                 }) {
-                Frost(layer, Modifier.matchParentSize())
+                Frost(layer, Modifier.matchParentSize(), sampleBackdrop = { !pager.isScrollInProgress && !weeks.isScrollInProgress })
                 val shade = scheme.onSurface
                 // One shared highlight. It compresses under the finger and follows the pager on page swipes.
                 Box(Modifier.matchParentSize()) {

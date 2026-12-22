@@ -1,18 +1,34 @@
 package com.toddvibeslop.tjinformationaggregation
 
-import androidx.compose.foundation.*
+import androidx.compose.foundation.background
+import com.toddvibeslop.tjinformationaggregation.school.model.Exam
+import androidx.compose.ui.graphics.lerp
+import java.time.format.DateTimeFormatter
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.pager.*
-import androidx.compose.foundation.shape.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.*
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.*
-import androidx.compose.ui.unit.*
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import java.time.LocalDate
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Text
@@ -23,153 +39,371 @@ import top.yukonga.miuix.kmp.theme.miuixShape
 
 private val weekdays = "一二三四五六日"
 
-private val Subject.palette get() = when (this) {
-    Subject.Math -> 0xFFCCDEFF to 0xFF203F76
-    Subject.English -> 0xFFFFD7C0 to 0xFF773915
-    Subject.Physics -> 0xFFBAEDDF to 0xFF115744
-    Subject.Code -> 0xFFDECEFF to 0xFF503183
-    Subject.Sport -> 0xFFE0EEAE to 0xFF415510
-    Subject.Art -> 0xFFFFCCDD to 0xFF822F52
-    Subject.Lab -> 0xFFFFE49C to 0xFF694705
-    Subject.Data -> 0xFFFECACA to 0xFF802C35
-    Subject.City -> 0xFFBDE9FA to 0xFF15536D
+private val fallbackPalette = listOf(
+    0xFFCCDEFFL to 0xFF203F76L,
+    0xFFFFD7C0L to 0xFF773915L,
+    0xFFBAEDDFL to 0xFF115744L,
+    0xFFDECEFFL to 0xFF503183L,
+    0xFFE0EEAEL to 0xFF415510L,
+    0xFFFFCCDDL to 0xFF822F52L,
+    0xFFFFE49CL to 0xFF694705L,
+    0xFFFECACAL to 0xFF802C35L,
+    0xFFBDE9FAL to 0xFF15536DL,
+)
+
+private fun paletteFor(seed: String): Pair<Long, Long> = when (seed) {
+    "Math" -> 0xFFCCDEFFL to 0xFF203F76L
+    "English" -> 0xFFFFD7C0L to 0xFF773915L
+    "Physics" -> 0xFFBAEDDFL to 0xFF115744L
+    "Code" -> 0xFFDECEFFL to 0xFF503183L
+    "Sport" -> 0xFFE0EEAEL to 0xFF415510L
+    "Art" -> 0xFFFFCCDDL to 0xFF822F52L
+    "Lab" -> 0xFFFFE49CL to 0xFF694705L
+    "Data" -> 0xFFFECACAL to 0xFF802C35L
+    "City" -> 0xFFBDE9FAL to 0xFF15536DL
+    else -> fallbackPalette[(seed.toIntOrNull() ?: (seed.hashCode() and Int.MAX_VALUE)) % fallbackPalette.size]
 }
 
 @Composable
-internal fun WeekTitle(weeks: PagerState) {
+internal fun WeekTitle(weeks: PagerState, homeWeek: Int, badge: String, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
     val week = weeks.currentPage + 1
-    Row(Modifier.height(56.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("第 ${week} 周", color = scheme.onSurface, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-        if (week == DEMO_WEEK) {
-            Text("模拟课表", fontSize = 13.sp, color = scheme.onSurfaceVariantSummary)
+    Row(
+        modifier.height(56.dp).padding(start = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text("第 $week 周", color = scheme.onSurface, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        if (week == homeWeek) {
+            Text(badge, Modifier.weight(1f, fill = false), fontSize = 13.sp, color = scheme.onSurfaceVariantSummary,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         } else {
-            Box(Modifier.height(48.dp).press { scope.launch {
-                weeks.animateScrollToPage(DEMO_WEEK - 1, animationSpec = Motion.paging)
-            } }, contentAlignment = Alignment.Center) {
-                Text("回本周", Modifier.background(scheme.surfaceContainer, CircleShape)
-                    .padding(horizontal = 12.dp, vertical = 6.dp), fontSize = 13.sp, color = scheme.onSurface)
+            Box(
+                Modifier.height(48.dp).press {
+                    scope.launch {
+                        weeks.animateScrollToPage(
+                            (homeWeek - 1).coerceIn(0, weeks.pageCount - 1),
+                            animationSpec = Motion.paging,
+                        )
+                    }
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    "回本周",
+                    Modifier.background(scheme.surfaceContainer, CircleShape)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    fontSize = 13.sp,
+                    color = scheme.onSurface,
+                )
             }
         }
     }
 }
 
 @Composable
-internal fun Schedule(weeks: PagerState, today: LocalDate, choose: (Occurrence) -> Unit) {
-    val scroll = rememberScrollState()
-    HorizontalPager(weeks,
+internal fun Schedule(
+    display: ScheduleDisplay,
+    weeks: PagerState,
+    today: LocalDate,
+    choose: (ScheduleOccurrence) -> Unit,
+) {
+    HorizontalPager(
+        weeks,
         Modifier.fillMaxSize().safeDrawingPadding().padding(top = 56.dp),
-        flingBehavior = PagerDefaults.flingBehavior(weeks, snapAnimationSpec = Motion.paging)
+        flingBehavior = PagerDefaults.flingBehavior(weeks, snapAnimationSpec = Motion.paging),
     ) { index ->
         val week = index + 1
-        val monday = mondayOf(today, week)
-        val lessons = remember(week) { lessonsFor(week) }
+        val monday = display.firstMonday.plusWeeks((week - 1).toLong())
+        val dayEntries = remember(display.entries, week) {
+            display.entries.filter { week in it.weeks }.groupBy { it.day }
+        }
+        val examWeek = week in display.examWeeks
+        val weekExams = display.examsByWeek[week].orEmpty()
+        val scroll = rememberScrollState()
+        if (examWeek) {
+            Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, bottom = 76.dp)) {
+                ExamAgenda(weekExams)
+            }
+            return@HorizontalPager
+        }
         Column(Modifier.fillMaxSize().padding(horizontal = 6.dp)) {
             Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("${monday.monthValue}月", Modifier.width(34.dp), color = scheme.onSurfaceVariantSummary,
-                    fontSize = 11.sp, textAlign = TextAlign.Center)
+                Text(
+                    "${monday.monthValue}月",
+                    Modifier.width(34.dp),
+                    color = scheme.onSurfaceVariantSummary,
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center,
+                )
                 repeat(7) { day ->
                     val date = monday.plusDays(day.toLong())
                     val active = date == today
                     val ink = if (active) Color.Black else scheme.onSurfaceVariantSummary
-                    Column(Modifier.weight(1f).padding(2.dp)
-                        .background(if (active) scheme.secondaryContainer else Color.Transparent, RoundedCornerShape(14.dp))
-                        .padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(
+                        Modifier.weight(1f).padding(2.dp)
+                            .background(if (active) scheme.secondaryContainer else Color.Transparent, RoundedCornerShape(14.dp))
+                            .padding(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
                         Text("周${weekdays[day]}", fontSize = 11.sp, color = ink)
-                        Text(if (date.dayOfMonth == 1) "${date.monthValue}/1" else date.dayOfMonth.toString(),
-                            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ink)
+                        Text(
+                            if (date.dayOfMonth == 1) "${date.monthValue}/1" else date.dayOfMonth.toString(),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ink,
+                        )
                     }
                 }
             }
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                val unit = maxOf((maxHeight - 68.dp) / periods.size, 46.dp * LocalDensity.current.fontScale.coerceAtLeast(1f))
-                val grid = unit * periods.size
-                Box(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = 68.dp)) {
+                val unit = maxOf(
+                    (maxHeight - 68.dp) / display.periods.size,
+                    46.dp * LocalDensity.current.fontScale.coerceAtLeast(1f),
+                )
+                val grid = unit * display.periods.size
+                val dayWidth = (maxWidth - 34.dp) / 7
+                Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = 68.dp)) {
+                    if (weekExams.isNotEmpty()) ExamAgenda(weekExams)
+                    Box(Modifier.fillMaxWidth()) {
                     Column {
-                        periods.forEachIndexed { i, time ->
+                        display.periods.forEachIndexed { i, time ->
                             Row(Modifier.fillMaxWidth().height(unit), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.width(34.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text((i + 1).toString(), fontWeight = FontWeight.SemiBold, fontSize = 12.sp, lineHeight = 15.sp, color = scheme.onSurface)
+                                    Text(
+                                        (i + 1).toString(),
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp,
+                                        lineHeight = 15.sp,
+                                        color = scheme.onSurface,
+                                    )
                                     Text(time.first, fontSize = 9.sp, lineHeight = 11.sp, color = scheme.onSurfaceVariantSummary)
                                     Text(time.second, fontSize = 9.sp, lineHeight = 11.sp, color = scheme.onSurfaceVariantSummary)
                                 }
-                                Box(Modifier.fillMaxSize().padding(vertical = 0.5.dp)
-                                    .background(scheme.onSurface.copy(alpha = if ((i / 4) % 2 == 0) .018f else .035f), RoundedCornerShape(5.dp)))
+                                Box(
+                                    Modifier.fillMaxSize().padding(vertical = 0.5.dp)
+                                        .background(
+                                            scheme.onSurface.copy(alpha = if ((i / 4) % 2 == 0) .018f else .035f),
+                                            RoundedCornerShape(5.dp),
+                                        ),
+                                )
                             }
                         }
                     }
                     Row(Modifier.fillMaxWidth().padding(start = 34.dp)) {
                         for (day in 1..7) {
+                            val entries = dayEntries[day].orEmpty()
+                            val laneByEntry = remember(entries) { assignLanes(entries) }
+                            val laneCount = (laneByEntry.values.maxOrNull() ?: 0) + 1
                             Box(Modifier.weight(1f).height(grid)) {
-                                lessons.filter { it.day == day }.forEach { lesson ->
-                                    LessonTile(lesson, unit) {
-                                        choose(Occurrence(lesson, week, monday.plusDays(day - 1L)))
-                                    }
+                                val laneWidth = dayWidth / laneCount
+                                entries.forEach { lesson ->
+                                    val lane = laneByEntry[lesson.id] ?: 0
+                                    LessonTile(
+                                        lesson = lesson,
+                                        tileWidth = laneWidth,
+                                        unit = unit,
+                                        conflicting = laneCount > 1,
+                                        modifier = Modifier.fillMaxWidth(1f / laneCount)
+                                            .offset(x = laneWidth * lane, y = unit * (lesson.first - 1)),
+                                        click = {
+                                            choose(ScheduleOccurrence(lesson, week, monday.plusDays(day - 1L)))
+                                        },
+                                    )
                                 }
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LessonTile(lesson: Lesson, unit: Dp, click: () -> Unit) {
-    val subject = lesson.subject
-    val (light, dark) = subject.palette
-    val night = isSystemInDarkTheme()
-    val ink = Color(if (night) light else dark)
-    val fill = Color(if (night) dark else light)
-    BoxWithConstraints(Modifier.offset(y = unit * (lesson.first - 1))
-        .fillMaxWidth().height(unit * (lesson.last - lesson.first + 1))
-        .padding(1.5.dp).press(click = click).clip(RoundedCornerShape(11.dp)).background(fill)
-        .semantics { contentDescription = "周${weekdays[lesson.day - 1]}，第${lesson.first}到${lesson.last}节" }) {
-        val size = minOf(13f, (maxWidth.value - 4f) / 3f) / LocalDensity.current.fontScale.coerceAtLeast(1f)
-        Column(Modifier.padding(horizontal = 2.dp, vertical = 7.dp).fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(if (subject.title.length == 4) subject.title.chunked(2).joinToString("\n") else subject.title, color = ink, fontSize = size.sp, lineHeight = (size * 1.25f).sp,
-                fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 3)
-            Text(subject.room.replace(" ", "\n"), color = ink.copy(alpha = .88f), fontSize = (size * .88f).sp,
-                lineHeight = (size * 1.12f).sp, textAlign = TextAlign.Center)
-        }
-    }
-}
-
-@Composable
-internal fun LessonSheet(item: Occurrence, closing: Boolean, close: () -> Unit, finished: () -> Unit) {
-    val lesson = item.lesson
-    val subject = lesson.subject
-    val date = item.date
-    WindowBottomSheet(show = !closing, backgroundColor = scheme.surface, cornerRadius = 32.dp,
-        insideMargin = DpSize(16.dp, 8.dp), onDismissRequest = close, onDismissFinished = finished) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState())
-            .padding(bottom = 16.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(14.dp).background(Color(subject.palette.first), CircleShape))
-                Text(subject.title, Modifier.weight(1f).padding(start = 10.dp), style = fonts.title2,
-                    fontWeight = FontWeight.Medium, color = scheme.onSurface)
-                HyperChip("关闭", icon = MiuixIcons.Close, click = close)
-            }
-            Text("第 ${item.week} 周  ·  ${date.monthValue} 月 ${date.dayOfMonth} 日  周${weekdays[lesson.day - 1]}",
-                Modifier.padding(top = 8.dp, bottom = 16.dp), color = scheme.onSurfaceVariantSummary, style = fonts.body2)
-            Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer, miuixShape(24.dp))
-                .padding(horizontal = 20.dp, vertical = 8.dp)) {
-                listOf("节次" to "第 ${lesson.first}–${lesson.last} 节", "时间" to lesson.time,
-                    "地点" to subject.room, "教师" to subject.teacher, "周次" to lesson.recurrence
-                ).forEachIndexed { i, (label, value) ->
-                    if (i > 0) Spacer(Modifier.fillMaxWidth().height(.5.dp).background(scheme.onSurface.copy(.07f)))
-                    Row(Modifier.fillMaxWidth().heightIn(min = 50.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(label, Modifier.width(64.dp), color = scheme.onSurfaceVariantSummary, style = fonts.body2)
-                        Text(value, Modifier.weight(1f), color = scheme.onSurface, style = fonts.body1,
-                            textAlign = TextAlign.End, fontWeight = FontWeight.Medium)
                     }
                 }
             }
-            Text("模拟课程，仅供预览", Modifier.padding(start = 8.dp, top = 12.dp),
-                color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
+        }
+    }
+}
+
+private fun assignLanes(entries: List<ScheduleEntry>): Map<String, Int> {
+    val laneEnds = mutableListOf<Int>()
+    val result = mutableMapOf<String, Int>()
+    entries.sortedWith(compareBy({ it.first }, { it.last }, { it.id })).forEach { entry ->
+        var lane = laneEnds.indexOfFirst { it < entry.first }
+        if (lane == -1) {
+            lane = laneEnds.size
+            laneEnds += entry.last
+        } else {
+            laneEnds[lane] = entry.last
+        }
+        result[entry.id] = lane
+    }
+    return result
+}
+
+@Composable
+private fun LessonTile(
+    lesson: ScheduleEntry,
+    unit: Dp,
+    tileWidth: Dp,
+    conflicting: Boolean,
+    modifier: Modifier,
+    click: () -> Unit,
+) {
+    val (light, dark) = paletteFor(lesson.colorSeed)
+    val night = isSystemInDarkTheme()
+    val ink = Color(if (night) light else dark)
+    val fill = lerp(Color(if (night) dark else light), scheme.surfaceContainer, if (night) .16f else .08f)
+    val description = "周${weekdays[lesson.day - 1]}，第${lesson.first}到${lesson.last}节，${lesson.title}，${lesson.room}" +
+        if (conflicting) "，时间冲突" else ""
+    Box(
+        modifier.height(unit * (lesson.last - lesson.first + 1))
+            .padding(1.5.dp).press(click = click).clip(RoundedCornerShape(11.dp)).background(fill)
+            .semantics { contentDescription = description },
+    ) {
+        val size = ((tileWidth.value - 7f) / 3f).coerceIn(8f, 13f) / LocalDensity.current.fontScale.coerceAtLeast(1f)
+        Box(Modifier.align(Alignment.TopCenter).padding(horizontal = 7.dp).offset(y = 2.dp)
+            .height(2.dp).fillMaxWidth().background(ink.copy(alpha = .40f), CircleShape))
+        Column(
+            Modifier.padding(horizontal = 2.dp, vertical = 7.dp).fillMaxSize(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                if (lesson.title.length == 4) lesson.title.chunked(2).joinToString("\n") else lesson.title,
+                color = ink,
+                fontSize = size.sp,
+                lineHeight = (size * 1.2f).sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = 4,
+            )
+            Text(
+                lesson.room.replace(" ", "\n"),
+                color = ink.copy(alpha = .88f),
+                fontSize = (size * .88f).sp,
+                lineHeight = (size * 1.1f).sp,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+            )
+            if (conflicting) {
+                Text("冲突", color = ink, fontSize = 8.sp, lineHeight = 9.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LessonSheet(
+    item: ScheduleOccurrence,
+    isDemo: Boolean,
+    closing: Boolean,
+    close: () -> Unit,
+    finished: () -> Unit,
+) {
+    val lesson = item.entry
+    val date = item.date
+    WindowBottomSheet(
+        show = !closing,
+        backgroundColor = scheme.surface,
+        cornerRadius = 32.dp,
+        insideMargin = DpSize(16.dp, 8.dp),
+        onDismissRequest = close,
+        onDismissFinished = finished,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState())
+                .padding(bottom = 16.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(14.dp).background(Color(paletteFor(lesson.colorSeed).first), CircleShape))
+                Text(
+                    lesson.title,
+                    Modifier.weight(1f).padding(start = 10.dp),
+                    style = fonts.title2,
+                    fontWeight = FontWeight.Medium,
+                    color = scheme.onSurface,
+                )
+                HyperChip("关闭", icon = MiuixIcons.Close, click = close)
+            }
+            Text(
+                "第 ${item.week} 周  ·  ${date.monthValue} 月 ${date.dayOfMonth} 日  周${weekdays[lesson.day - 1]}",
+                Modifier.padding(top = 8.dp, bottom = 16.dp),
+                color = scheme.onSurfaceVariantSummary,
+                style = fonts.body2,
+            )
+            Column(
+                Modifier.fillMaxWidth().background(scheme.surfaceContainer, miuixShape(24.dp))
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            ) {
+                listOf(
+                    "节次" to "第 ${lesson.first}–${lesson.last} 节",
+                    "时间" to lesson.time,
+                    "地点" to lesson.room.ifBlank { "待通知" },
+                    "教师" to lesson.teacher.ifBlank { "待通知" },
+                    "周次" to lesson.recurrence,
+                ).forEachIndexed { i, (label, value) ->
+                    if (i > 0) Spacer(Modifier.fillMaxWidth().height(.5.dp).background(scheme.onSurface.copy(.07f)))
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(label, Modifier.width(64.dp), color = scheme.onSurfaceVariantSummary, style = fonts.body2)
+                        Text(
+                            value,
+                            Modifier.weight(1f),
+                            color = scheme.onSurface,
+                            style = fonts.body1,
+                            textAlign = TextAlign.End,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+            if (!lesson.note.isNullOrBlank()) {
+                Text(
+                    lesson.note,
+                    Modifier.padding(start = 8.dp, end = 8.dp, top = 12.dp),
+                    color = scheme.onSurfaceVariantSummary,
+                    style = fonts.footnote1,
+                )
+            }
+            Text(
+                if (isDemo) "模拟课程，仅供预览" else "来源：同济大学教务网页导入",
+                Modifier.padding(start = 8.dp, top = 12.dp),
+                color = scheme.onSurfaceVariantSummary,
+                style = fonts.footnote1,
+            )
+        }
+    }
+}
+
+private val examClock = DateTimeFormatter.ofPattern("HH:mm")
+
+@Composable
+private fun ExamAgenda(exams: List<Exam>) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("考试安排", color = scheme.onSurface, style = fonts.title3)
+        if (exams.isEmpty()) {
+            Text("本周暂无已导入的考试", color = scheme.onSurfaceVariantSummary, style = fonts.body2)
+        }
+        exams.groupBy { it.startsAt().toLocalDate() }.forEach { (day, items) ->
+            Text("${day.monthValue}月${day.dayOfMonth}日 · 周${weekdays[day.dayOfWeek.value - 1]}",
+                color = scheme.onSurfaceVariantSummary, style = fonts.body2)
+            items.forEach { exam ->
+                val (light, dark) = paletteFor(exam.courseCode)
+                val darkMode = isSystemInDarkTheme()
+                val accent = Color(if (darkMode) light else dark)
+                val surface = lerp(scheme.surfaceContainer, Color(if (darkMode) dark else light), .62f)
+                Row(Modifier.fillMaxWidth().background(surface, RoundedCornerShape(20.dp)).padding(16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.width(52.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(exam.startsAt().format(examClock), color = accent, style = fonts.body2, fontWeight = FontWeight.Bold)
+                        Text(exam.endsAt().format(examClock), color = accent, style = fonts.footnote1)
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(exam.courseName, color = scheme.onSurface, style = fonts.body1, fontWeight = FontWeight.SemiBold)
+                        if (exam.location.isNotBlank()) Text(exam.location, color = scheme.onSurfaceVariantSummary, style = fonts.body2)
+                    }
+                }
+            }
         }
     }
 }

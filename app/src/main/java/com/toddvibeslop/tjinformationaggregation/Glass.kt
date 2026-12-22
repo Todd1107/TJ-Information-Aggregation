@@ -83,13 +83,22 @@ fun HyperChip(label: String, modifier: Modifier = Modifier, active: Boolean = fa
     }
 }
 
-fun Modifier.capture(layer: GraphicsLayer) = drawWithContent {
-    layer.record { this@drawWithContent.drawContent() }
-    drawLayer(layer)
+fun Modifier.capture(layer: GraphicsLayer, sampleBackdrop: () -> Boolean) = drawWithContent {
+    if (sampleBackdrop()) {
+        layer.record { this@drawWithContent.drawContent() }
+        drawLayer(layer)
+    } else drawContent()
 }
 
 @Composable
-fun Frost(layer: GraphicsLayer, modifier: Modifier, header: Boolean = false, glass: Color = scheme.surfaceVariant, opacity: Float = .70f) {
+fun Frost(layer: GraphicsLayer, modifier: Modifier, header: Boolean = false, glass: Color = scheme.surfaceVariant, opacity: Float = .70f, sampleBackdrop: () -> Boolean = { true }) {
+    val sample by rememberUpdatedState(sampleBackdrop)
+    val live by remember { derivedStateOf { sample() } }
+    if (!live) {
+        val solid = if (header) scheme.surface else glass
+        Box(modifier.background(solid))
+        return
+    }
     var origin by remember { mutableStateOf(Offset.Zero) }
     val tint = if (header) scheme.surface.copy(if (isSystemInDarkTheme()) .95f else 1f)
         else glass.copy(opacity)

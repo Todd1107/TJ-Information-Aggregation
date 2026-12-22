@@ -15,6 +15,7 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.*
@@ -31,18 +32,26 @@ import top.yukonga.miuix.kmp.theme.miuixShape
 
 internal enum class HeaderMenu { Import, More }
 
+internal enum class ScheduleMenuAction(val label: String, val icon: ImageVector) {
+    ImportCourses("导入课程", Icons.Outlined.School),
+    ImportExams("导入考试", Icons.AutoMirrored.Outlined.EventNote),
+    CourseSettings("课程设置", Icons.Outlined.Settings),
+}
+
 @Composable
 internal fun CampusHeader(
     pager: PagerState, layer: GraphicsLayer, compact: Boolean, weeks: PagerState, menu: Boolean,
+    homeWeek: Int, badge: String,
     open: (HeaderMenu, Rect) -> Unit
 ) {
     var importRect by remember { mutableStateOf(Rect.Zero) }
     var moreRect by remember { mutableStateOf(Rect.Zero) }
     val extra = if (compact || pager.currentPage == 0) 0.dp else 68.dp
     Box(Modifier.fillMaxWidth()) {
-        Frost(layer, Modifier.matchParentSize(), header = true)
+        Frost(layer, Modifier.matchParentSize(), header = true,
+            sampleBackdrop = { !pager.isScrollInProgress && !weeks.isScrollInProgress })
         Box(Modifier.statusBarsPadding().fillMaxWidth().height(56.dp + extra)) {
-            if (pager.currentPage == 0) WeekTitle(weeks) else HorizontalTitles(pager, extra)
+            if (pager.currentPage == 0) WeekTitle(weeks, homeWeek, badge, Modifier.fillMaxWidth().padding(end = 116.dp)) else HorizontalTitles(pager, extra)
             Row(Modifier.align(Alignment.TopEnd).height(56.dp).padding(end = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -85,28 +94,32 @@ private fun HorizontalTitles(pager: PagerState, extra: Dp) {
 @Composable
 internal fun ScheduleMenu(
     kind: HeaderMenu,
-    layer: GraphicsLayer, source: Rect, closing: Boolean, dismiss: () -> Unit, dismissed: () -> Unit
+    layer: GraphicsLayer, source: Rect, closing: Boolean, dismiss: () -> Unit,
+    onClosed: (ScheduleMenuAction?) -> Unit
 ) {
     val importing = kind == HeaderMenu.Import
-    val items = if (importing) listOf("导入课程" to Icons.Outlined.School, "导入考试" to Icons.AutoMirrored.Outlined.EventNote)
-        else listOf("课程设置" to Icons.Outlined.Settings)
-    BackHandler(onBack = dismiss)
+    val actions = if (importing) listOf(ScheduleMenuAction.ImportCourses, ScheduleMenuAction.ImportExams)
+        else listOf(ScheduleMenuAction.CourseSettings)
+    var chosen by remember { mutableStateOf<ScheduleMenuAction?>(null) }
+    BackHandler(onBack = { if (!closing) { chosen = null; dismiss() } })
     val progress = remember { Animatable(0f, visibilityThreshold = .001f) }
     LaunchedEffect(closing) {
         if (closing) {
             progress.animateTo(0f, Motion.menuReturn)
-            dismissed()
+            onClosed(chosen)
         } else progress.animateTo(1f, Motion.menu)
     }
     val density = LocalDensity.current
     val top = with(density) { source.top.toDp() }
     val shade = if (isSystemInDarkTheme()) scheme.onSurface.copy(.08f) else scheme.windowDimming.copy(.13f)
     val shape = miuixShape(24.dp)
-    Box(Modifier.fillMaxSize().clickable(null, null, onClickLabel = "收起", onClick = dismiss))
+    Box(Modifier.fillMaxSize().clickable(null, null, onClickLabel = "收起", onClick = {
+        if (!closing) { chosen = null; dismiss() }
+    }))
     BoxWithConstraints(Modifier.fillMaxSize().navigationBarsPadding().padding(top = top, start = 12.dp, end = 12.dp)) {
         val scale = density.fontScale.coerceIn(1f, 1.5f)
         val width = minOf(maxWidth, 192.dp * scale)
-        val height = minOf(maxHeight, (16 + 50 * items.size).dp * scale)
+        val height = minOf(maxHeight, (16 + 50 * actions.size).dp * scale)
         val center = with(density) { androidx.compose.ui.geometry.Offset(
             (12.dp + maxWidth - width / 2).toPx(), (top + height / 2).toPx()) }
         Box(Modifier.align(Alignment.TopEnd).size(width, height).graphicsLayer {
@@ -131,12 +144,14 @@ internal fun ScheduleMenu(
                     renderEffect = if (android.os.Build.VERSION.SDK_INT >= 31 && blur >= 1f)
                         BlurEffect(blur, blur, TileMode.Clamp) else null
                 }.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
-                    items.forEach { (label, icon) ->
-                        Row(Modifier.fillMaxWidth().heightIn(min = 50.dp * scale).press(click = dismiss)
+                    actions.forEach { action ->
+                        Row(Modifier.fillMaxWidth().heightIn(min = 50.dp * scale).press(click = {
+                                if (!closing) { chosen = action; dismiss() }
+                            })
                             .padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(icon, null, Modifier.size(24.dp), tint = scheme.onSurface)
-                            Text(label, style = fonts.body1, color = scheme.onSurface, fontWeight = FontWeight.Medium)
+                            Icon(action.icon, null, Modifier.size(24.dp), tint = scheme.onSurface)
+                            Text(action.label, style = fonts.body1, color = scheme.onSurface, fontWeight = FontWeight.Medium)
                         }
                     }
                 }

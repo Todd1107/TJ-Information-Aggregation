@@ -1,36 +1,61 @@
 package com.toddvibeslop.tjinformationaggregation
 
 import android.os.Bundle
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.ui.draw.blur
-import java.time.LocalDate
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.pager.PagerDefaults
-import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
+import android.webkit.CookieManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.*
+import androidx.compose.animation.*
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.runtime.*
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.*
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Person
+import com.toddvibeslop.tjinformationaggregation.school.ImportState
+import com.toddvibeslop.tjinformationaggregation.school.SchoolViewModel
+import com.toddvibeslop.tjinformationaggregation.school.model.ExamSnapshot
+import com.toddvibeslop.tjinformationaggregation.school.model.TimetableSnapshot
+import com.toddvibeslop.tjinformationaggregation.school.web.SchoolWebScreen
+import com.toddvibeslop.tjinformationaggregation.school.web.WebPurpose
+import java.time.LocalDate
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.theme.*
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.darkColorScheme
+import top.yukonga.miuix.kmp.theme.lightColorScheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,62 +69,194 @@ internal enum class Section(val title: String, val icon: ImageVector, val headli
     Schedule("课表", Icons.Filled.CalendarMonth, ""),
     Notices("通知", Icons.Filled.Notifications, "通知尚未开放", "将汇总学校与课程平台的消息"),
     More("其他", Icons.Filled.GridView, "暂无其他功能"),
-    Profile("我的", Icons.Filled.Person, "账户登录", "暂未开放")
+    Profile("我的", Icons.Filled.Person, "学校网页导入"),
 }
 
 @Composable
 private fun CampusApp() {
+    val context = LocalContext.current
+    val viewModelFactory = remember(context) { SchoolViewModel.factory(context) }
+    val viewModel: SchoolViewModel = viewModel(factory = viewModelFactory)
+    val timetable by viewModel.timetable.collectAsState()
+    val exams by viewModel.exams.collectAsState()
+    val importState by viewModel.importState.collectAsState()
+    val canUndoTimetable by viewModel.canUndoTimetable.collectAsState()
+    val canUndoExams by viewModel.canUndoExams.collectAsState()
     val colors = if (isSystemInDarkTheme()) darkColorScheme(
-        surfaceVariant = Color(0xFF323235), background = Color.Black, surface = Color.Black, surfaceContainer = Color(0xFF1C1C1E),
-        secondaryContainer = Color(0xFFDEAE40), onSurfaceVariantSummary = Color(0xFFAEAEB4), tertiaryContainer = Color(0xFF30CB52)
+        surfaceVariant = Color(0xFF323235),
+        background = Color.Black,
+        surface = Color.Black,
+        surfaceContainer = Color(0xFF1C1C1E),
+        secondaryContainer = Color(0xFFDEAE40),
+        onSurfaceVariantSummary = Color(0xFFAEAEB4),
+        tertiaryContainer = Color(0xFF30CB52),
     ) else lightColorScheme(
-        surfaceVariant = Color(0xFFFAFAFA), background = Color(0xFFF3F3F3), surface = Color(0xFFF3F3F3), surfaceContainer = Color.White,
-        secondaryContainer = Color(0xFFF7C959), onSurfaceVariantSummary = Color(0xFF6D6D73), tertiaryContainer = Color(0xFF30CB52)
+        surfaceVariant = Color(0xFFFAFAFA),
+        background = Color(0xFFF3F3F3),
+        surface = Color(0xFFF3F3F3),
+        surfaceContainer = Color.White,
+        secondaryContainer = Color(0xFFF7C959),
+        onSurfaceVariantSummary = Color(0xFF6D6D73),
+        tertiaryContainer = Color(0xFF30CB52),
     )
     MiuixTheme(colors = colors) {
-        val pager = rememberPagerState { Section.entries.size }
-        val weeks = rememberPagerState(initialPage = DEMO_WEEK - 1) { WEEK_COUNT }
         val today = remember { LocalDate.now() }
-        var selected by remember { mutableStateOf<Occurrence?>(null) }
-        var dismissing by remember { mutableStateOf(false) }
-        val blur by animateDpAsState(if (selected != null && !dismissing) 12.dp else 0.dp, Motion.settle())
-        val layer = rememberGraphicsLayer()
-        var anchor by remember { mutableStateOf(Rect.Zero) }
-        var menu by remember { mutableStateOf<HeaderMenu?>(null) }
-        var closing by remember { mutableStateOf(false) }
-        val compact = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() < 560.dp }
-        Box(Modifier.fillMaxSize().background(colors.background).blur(blur)) {
-            HorizontalPager(
-                pager, Modifier.fillMaxSize().capture(layer),
-                flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = Motion.paging),
-                userScrollEnabled = menu == null && pager.settledPage != 0
-            ) { index ->
-                if (index == 0) Schedule(weeks, today) { selected = it }
-                else Placeholder(Section.entries[index], compact)
+        val calendarPrefs = remember(context) { calendarPreferences(context) }
+        var hasCalendar by remember { mutableStateOf(calendarPrefs.getBoolean("tongji_2026_1", false)) }
+        var schoolOpen by remember { mutableStateOf(false) }
+        var settingsOpen by remember { mutableStateOf(false) }
+        val display = remember(timetable, exams, today, hasCalendar) {
+            timetable?.let { realScheduleDisplay(it, today, exams) }
+                ?: if (hasCalendar || exams != null) calendarScheduleDisplay(today, exams) else demoScheduleDisplay(today)
+        }
+        var webTask by remember { mutableStateOf<WebPurpose?>(null) }
+        Box(Modifier.fillMaxSize().background(scheme.background)) {
+            key(display.key) {
+                CampusContent(
+                    display = display,
+                    today = today,
+                    onOpenTimetable = { webTask = WebPurpose.TIMETABLE },
+                    onOpenExam = { webTask = WebPurpose.EXAM },
+                    onOpenSchool = { schoolOpen = true },
+                    onOpenSettings = { settingsOpen = true },
+                )
             }
-            CampusHeader(pager, layer, compact, weeks, menu != null) { kind, bounds ->
-                if (!pager.isScrollInProgress) {
-                    anchor = bounds
-                    menu = kind
-                }
+            SecondaryPage(visible = schoolOpen) {
+                SchoolManagementPage(
+                    onClose = { schoolOpen = false },
+                    timetable = timetable,
+                    exams = exams,
+                    canUndoTimetable = canUndoTimetable,
+                    canUndoExams = canUndoExams,
+                    onLogin = { webTask = WebPurpose.LOGIN },
+                    onImportTimetable = { webTask = WebPurpose.TIMETABLE },
+                    onImportExam = { webTask = WebPurpose.EXAM },
+                    onUndoTimetable = { viewModel.undo(com.toddvibeslop.tjinformationaggregation.school.model.ImportKind.TIMETABLE) },
+                    onUndoExams = { viewModel.undo(com.toddvibeslop.tjinformationaggregation.school.model.ImportKind.EXAM) },
+                    onSwitchAccount = {
+                        if (viewModel.startNewAccount()) {
+                            CookieManager.getInstance().removeAllCookies { webTask = WebPurpose.LOGIN }
+                        }
+                    },
+                )
             }
-            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = maxOf(
-                24.dp, WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-            ))) {
-                CampusDock(layer, pager)
+            SecondaryPage(visible = settingsOpen) {
+                CalendarSettings(hasCalendar, onImported = {
+                    calendarPrefs.edit().putBoolean("tongji_2026_1", true).apply()
+                    hasCalendar = true
+                }, onClose = { settingsOpen = false })
             }
-            menu?.let { kind ->
-                ScheduleMenu(kind, layer, anchor, closing, dismiss = { closing = true }) {
-                    menu = null
-                    closing = false
+            when (val state = importState) {
+                is ImportState.Preview -> ImportPreviewOverlay(
+                    pending = state.pending,
+                    onConfirm = viewModel::confirmPreview,
+                    onCancel = viewModel::cancelPreview,
+                )
+                is ImportState.Submitting -> ImportSubmittingOverlay()
+                is ImportState.Completed, is ImportState.Failed -> ImportResultOverlay(
+                    state = state,
+                    onDismiss = viewModel::dismissResult,
+                )
+                else -> Unit
+            }
+            AnimatedContent(
+                targetState = webTask,
+                transitionSpec = {
+                    val enter = if (targetState != null) secondaryEnter() else EnterTransition.None
+                    val exit = if (initialState != null) secondaryExit() else ExitTransition.None
+                    (enter togetherWith exit).using(null)
+                },
+                label = "学校网页",
+            ) { purpose ->
+                if (purpose != null) SchoolWebScreen(purpose, viewModel, onClose = { webTask = null })
+            }
+        }
+    }
+}
+
+private fun secondaryEnter() =
+    slideInHorizontally(Motion.settle()) { it / 4 } + fadeIn(Motion.settle())
+
+private fun secondaryExit() =
+    slideOutHorizontally(Motion.release()) { it / 4 } + fadeOut(Motion.release())
+
+@Composable
+private fun SecondaryPage(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(visible, enter = secondaryEnter(), exit = secondaryExit()) {
+        content()
+    }
+}
+
+@Composable
+private fun CampusContent(
+    display: ScheduleDisplay,
+    today: LocalDate,
+    onOpenTimetable: () -> Unit,
+    onOpenExam: () -> Unit,
+    onOpenSchool: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val pager = rememberPagerState { Section.entries.size }
+    val weeks = rememberPagerState(initialPage = display.homeWeek - 1) { display.totalWeeks }
+    var selected by remember { mutableStateOf<ScheduleOccurrence?>(null) }
+    var dismissing by remember { mutableStateOf(false) }
+    val blur by animateDpAsState(if (selected != null && !dismissing) 12.dp else 0.dp, Motion.settle())
+    val layer = rememberGraphicsLayer()
+    var anchor by remember { mutableStateOf(Rect.Zero) }
+    var menu by remember { mutableStateOf<HeaderMenu?>(null) }
+    var closing by remember { mutableStateOf(false) }
+    val compact = with(LocalDensity.current) {
+        LocalWindowInfo.current.containerSize.height.toDp() < 560.dp
+    }
+    Box(Modifier.fillMaxSize().background(scheme.background).blur(blur)) {
+        HorizontalPager(
+            pager,
+            Modifier.fillMaxSize().capture(layer) { !pager.isScrollInProgress && !weeks.isScrollInProgress },
+            flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = Motion.paging),
+            userScrollEnabled = menu == null && pager.settledPage != 0,
+        ) { index ->
+            when (Section.entries[index]) {
+                Section.Schedule -> Schedule(display, weeks, today) { selected = it }
+                Section.Notices, Section.More -> Placeholder(Section.entries[index], compact)
+                Section.Profile -> ProfilePage(compact, onOpenSchool = onOpenSchool)
+            }
+        }
+        CampusHeader(
+            pager, layer, compact, weeks, menu != null,
+            homeWeek = display.homeWeek, badge = if (weeks.currentPage + 1 in display.examWeeks) "考试周" else display.badge,
+        ) { kind, bounds ->
+            if (!pager.isScrollInProgress) {
+                anchor = bounds
+                menu = kind
+            }
+        }
+        Box(
+            Modifier.align(Alignment.BottomCenter).padding(
+                bottom = maxOf(
+                    24.dp,
+                    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                ),
+            ),
+        ) {
+            CampusDock(layer, pager, weeks)
+        }
+        menu?.let { kind ->
+            ScheduleMenu(kind, layer, anchor, closing, dismiss = { closing = true }) { action ->
+                menu = null
+                closing = false
+                when (action) {
+                    ScheduleMenuAction.ImportCourses -> onOpenTimetable()
+                    ScheduleMenuAction.ImportExams -> onOpenExam()
+                    ScheduleMenuAction.CourseSettings -> onOpenSettings()
+                    null -> Unit
                 }
             }
         }
-        selected?.let { item ->
-            LessonSheet(item, dismissing, { dismissing = true }) {
-                selected = null
-                dismissing = false
-            }
+    }
+    selected?.let { item ->
+        LessonSheet(item, display.isDemo, dismissing, close = { dismissing = true }) {
+            selected = null
+            dismissing = false
         }
     }
 }
@@ -107,40 +264,46 @@ private fun CampusApp() {
 @Composable
 private fun Placeholder(section: Section, compact: Boolean) {
     val colors = MiuixTheme.colorScheme
-    Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())
-        .padding(horizontal = 24.dp).padding(top = if (compact) 56.dp else 124.dp, bottom = 80.dp)) {
-        if (section == Section.Profile) {
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp)
-                .background(colors.surfaceContainer, RoundedCornerShape(24.dp))
-                .press { /* 登录待接入 */ }.padding(18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(section.icon, null, Modifier.size(28.dp), tint = colors.onSurface)
-                Text(section.headline, Modifier.weight(1f), color = colors.onSurface, style = fonts.body1)
-                Text(section.hint, color = colors.onSurfaceVariantSummary, style = fonts.body2)
-            }
-            return@Column
-        }
+    Column(
+        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp)
+            .padding(top = if (compact) 56.dp else 124.dp, bottom = 80.dp),
+    ) {
         Spacer(Modifier.weight(1f))
-        Column(Modifier.fillMaxWidth().padding(vertical = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.fillMaxWidth().padding(vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             val paper = RoundedCornerShape(16.dp)
             Box(Modifier.size(80.dp), contentAlignment = Alignment.Center) {
-                Box(Modifier.size(54.dp).rotate(-12f).offset((-6).dp, (-5).dp)
-                    .background(colors.secondaryContainer.copy(alpha = .52f), paper))
-                Box(Modifier.size(56.dp).offset(6.dp, 3.dp).rotate(7f)
-                    .background(colors.surfaceContainer.copy(alpha = .95f), paper)
-                    .border(1.dp, colors.onSurface.copy(alpha = .06f), paper),
-                    contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier.size(54.dp).rotate(-12f).offset((-6).dp, (-5).dp)
+                        .background(colors.secondaryContainer.copy(alpha = .52f), paper),
+                )
+                Box(
+                    Modifier.size(56.dp).offset(6.dp, 3.dp).rotate(7f)
+                        .background(colors.surfaceContainer.copy(alpha = .95f), paper)
+                        .border(1.dp, colors.onSurface.copy(alpha = .06f), paper),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Icon(section.icon, null, Modifier.size(32.dp), tint = colors.onSurfaceVariantSummary)
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Text(section.headline, style = MiuixTheme.textStyles.main,
-                fontWeight = FontWeight.Medium, color = colors.onSurface)
+            Text(
+                section.headline,
+                style = MiuixTheme.textStyles.main,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
+            )
             if (section.hint.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
-                Text(section.hint, style = MiuixTheme.textStyles.body2,
-                    color = colors.onSurfaceVariantSummary, textAlign = TextAlign.Center)
+                Text(
+                    section.hint,
+                    style = MiuixTheme.textStyles.body2,
+                    color = colors.onSurfaceVariantSummary,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
         Spacer(Modifier.weight(1.25f))
