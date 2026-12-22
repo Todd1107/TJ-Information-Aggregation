@@ -7,6 +7,7 @@ import com.toddvibeslop.tjinformationaggregation.school.model.ImportKind
 import com.toddvibeslop.tjinformationaggregation.school.model.TimetableSnapshot
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -64,6 +65,24 @@ class SchoolViewModelTest {
             SchoolTestFixtures.timetableJson(courseCodes = codes),
         ).value!!
         return TimetableSnapshot(SchoolTestFixtures.term, draft.courses, draft.meetings, 1L)
+    }
+
+    @Test fun scheduleStaysLoadingUntilBothLocalQueriesReturn() = runTest(mainDispatcher.dispatcher) {
+        val savedTimetable = snapshot(listOf("123456789"))
+        val courseQuery = MutableSharedFlow<TimetableSnapshot?>(replay = 1)
+        val examQuery = MutableSharedFlow<ExamSnapshot?>(replay = 1)
+        val repo = object : SchoolRepository by FakeRepository() {
+            override val timetable = courseQuery
+            override val exams = examQuery
+        }
+        val vm = SchoolViewModel(repo, mainDispatcher.dispatcher)
+        courseQuery.emit(savedTimetable)
+        advanceUntilIdle()
+        assertNull(vm.scheduleSnapshots.value)
+
+        examQuery.emit(null)
+        advanceUntilIdle()
+        assertEquals(ScheduleSnapshots(savedTimetable, null), vm.scheduleSnapshots.value)
     }
 
     @Test fun firstTimetableImportAutoCommitsAndDuplicateClickIsIgnored() = runTest(mainDispatcher.dispatcher) {

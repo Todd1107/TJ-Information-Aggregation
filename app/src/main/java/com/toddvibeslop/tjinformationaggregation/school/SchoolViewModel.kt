@@ -22,6 +22,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -53,16 +56,19 @@ sealed interface ImportState {
     data class Failed(val kind: ImportKind?, val message: String) : ImportState
 }
 
+data class ScheduleSnapshots(val timetable: TimetableSnapshot?, val exams: ExamSnapshot?)
+
 class SchoolViewModel(
     private val repository: SchoolRepository,
     private val parseDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
-    val timetable: StateFlow<TimetableSnapshot?> = repository.timetable.stateIn(
-        viewModelScope, SharingStarted.Eagerly, null,
-    )
-    val exams: StateFlow<ExamSnapshot?> = repository.exams.stateIn(
-        viewModelScope, SharingStarted.Eagerly, null,
-    )
+    val scheduleSnapshots: StateFlow<ScheduleSnapshots?> = combine(repository.timetable, repository.exams, ::ScheduleSnapshots)
+        .flowOn(parseDispatcher)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val timetable: StateFlow<TimetableSnapshot?> = scheduleSnapshots.map { it?.timetable }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val exams: StateFlow<ExamSnapshot?> = scheduleSnapshots.map { it?.exams }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val canUndoTimetable: StateFlow<Boolean> = repository.canUndoTimetable.stateIn(
         viewModelScope, SharingStarted.Eagerly, false,
     )

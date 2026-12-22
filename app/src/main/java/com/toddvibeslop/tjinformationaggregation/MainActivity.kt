@@ -21,6 +21,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -41,6 +49,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -49,8 +58,6 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import com.toddvibeslop.tjinformationaggregation.school.ImportState
 import com.toddvibeslop.tjinformationaggregation.school.SchoolViewModel
-import com.toddvibeslop.tjinformationaggregation.school.model.ExamSnapshot
-import com.toddvibeslop.tjinformationaggregation.school.model.TimetableSnapshot
 import com.toddvibeslop.tjinformationaggregation.school.web.SchoolWebScreen
 import com.toddvibeslop.tjinformationaggregation.school.web.WebPurpose
 import java.time.LocalDate
@@ -90,10 +97,19 @@ internal enum class Section(val title: String, val icon: ImageVector, val headli
 @Composable
 private fun CampusApp() {
     val context = LocalContext.current
-    val viewModelFactory = remember(context) { SchoolViewModel.factory(context) }
-    val viewModel: SchoolViewModel = viewModel(factory = viewModelFactory)
-    val timetable by viewModel.timetable.collectAsState()
-    val exams by viewModel.exams.collectAsState()
+    val viewModelFactory by produceState<ViewModelProvider.Factory?>(null, context.applicationContext) {
+        value = withContext(Dispatchers.IO) { SchoolViewModel.factory(context.applicationContext) }
+    }
+    val factory = viewModelFactory
+    if (factory == null) {
+        val dark = isSystemInDarkTheme()
+        Box(Modifier.fillMaxSize().background(if (dark) Color.Black else Color(0xFFF3F3F3)))
+        return
+    }
+    val viewModel: SchoolViewModel = viewModel(factory = factory)
+    val snapshots by viewModel.scheduleSnapshots.collectAsState()
+    val timetable = snapshots?.timetable
+    val exams = snapshots?.exams
     val importState by viewModel.importState.collectAsState()
     val canUndoTimetable by viewModel.canUndoTimetable.collectAsState()
     val canUndoExams by viewModel.canUndoExams.collectAsState()
@@ -120,22 +136,27 @@ private fun CampusApp() {
         var hasCalendar by remember { mutableStateOf(calendarPrefs.getBoolean("tongji_2026_1", false)) }
         var schoolOpen by remember { mutableStateOf(false) }
         var settingsOpen by remember { mutableStateOf(false) }
-        val display = remember(timetable, exams, today, hasCalendar) {
-            timetable?.let { realScheduleDisplay(it, today, exams) }
-                ?: if (hasCalendar || exams != null) calendarScheduleDisplay(today, exams) else null
-        }
-        var webTask by remember { mutableStateOf<WebPurpose?>(null) }
-        Box(Modifier.fillMaxSize().background(scheme.background)) {
-            key(display?.key) {
-                CampusContent(
-                    display = display,
-                    today = today,
-                    onOpenTimetable = { webTask = WebPurpose.TIMETABLE },
-                    onOpenExam = { webTask = WebPurpose.EXAM },
-                    onOpenSchool = { schoolOpen = true },
-                    onOpenSettings = { settingsOpen = true },
+        val schedule by produceState<ScheduleStartup>(ScheduleStartup.Loading, snapshots, today, hasCalendar) {
+            val loaded = snapshots ?: return@produceState
+            value = withContext(Dispatchers.Default) {
+                ScheduleStartup.Ready(
+                    loaded.timetable?.let { realScheduleDisplay(it, today, loaded.exams) }
+                        ?: if (hasCalendar || loaded.exams != null) calendarScheduleDisplay(today, loaded.exams) else null,
                 )
             }
+        }
+        val display = (schedule as? ScheduleStartup.Ready)?.display
+        var webTask by remember { mutableStateOf<WebPurpose?>(null) }
+        Box(Modifier.fillMaxSize().background(scheme.background)) {
+            CampusContent(
+                display = display,
+                loading = schedule is ScheduleStartup.Loading,
+                today = today,
+                onOpenTimetable = { webTask = WebPurpose.TIMETABLE },
+                onOpenExam = { webTask = WebPurpose.EXAM },
+                onOpenSchool = { schoolOpen = true },
+                onOpenSettings = { settingsOpen = true },
+            )
             SecondaryPage(visible = schoolOpen) {
                 SchoolManagementPage(
                     onClose = { schoolOpen = false },
@@ -189,6 +210,11 @@ private fun CampusApp() {
     }
 }
 
+private sealed interface ScheduleStartup {
+    data object Loading : ScheduleStartup
+    data class Ready(val display: ScheduleDisplay?) : ScheduleStartup
+}
+
 private fun secondaryEnter() =
     slideInHorizontally(Motion.settle()) { it / 4 } + fadeIn(Motion.settle())
 
@@ -205,6 +231,7 @@ private fun SecondaryPage(visible: Boolean, content: @Composable () -> Unit) {
 @Composable
 private fun CampusContent(
     display: ScheduleDisplay?,
+    loading: Boolean,
     today: LocalDate,
     onOpenTimetable: () -> Unit,
     onOpenExam: () -> Unit,
@@ -212,7 +239,18 @@ private fun CampusContent(
     onOpenSettings: () -> Unit,
 ) {
     val pager = rememberPagerState { Section.entries.size }
-    val weeks = rememberPagerState(initialPage = (display?.homeWeek ?: 1) - 1) { display?.totalWeeks ?: 1 }
+    val weeks = key(display?.key) {
+        rememberPagerState(initialPage = (display?.homeWeek ?: 1) - 1) { display?.totalWeeks ?: 1 }
+    }
+    val scope = rememberCoroutineScope()
+    var courseView by rememberSaveable { mutableStateOf(CourseView.Week) }
+    var prewarm by remember { mutableStateOf(false) }
+    LaunchedEffect(loading) {
+        if (!loading) {
+            delay(500)
+            prewarm = true
+        }
+    }
     var selected by remember { mutableStateOf<ScheduleOccurrence?>(null) }
     var dismissing by remember { mutableStateOf(false) }
     val blur by animateDpAsState(if (selected != null && !dismissing) 12.dp else 0.dp, Motion.settle())
@@ -229,15 +267,28 @@ private fun CampusContent(
             Modifier.fillMaxSize().capture(layer) { !pager.isScrollInProgress && !weeks.isScrollInProgress },
             flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = Motion.paging),
             // Keep the four root pages composed so cross-tab motion does not build each page mid-flight.
-            beyondViewportPageCount = Section.entries.lastIndex,
+            beyondViewportPageCount = if (prewarm) Section.entries.lastIndex else 0,
             userScrollEnabled = menu == null && pager.settledPage != 0,
         ) { index ->
             when (Section.entries[index]) {
                 Section.Schedule -> {
-                    if (display == null || (display.entries.isEmpty() && display.examsByWeek.isEmpty())) {
+                    if (loading) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator(size = 26.dp)
+                        }
+                    } else if (display == null || (courseView != CourseView.Overview && display.entries.isEmpty() && display.examsByWeek.isEmpty())) {
                         Placeholder(Section.Schedule, compact = true)
                     } else {
-                        Schedule(display, weeks, today) { selected = it }
+                        if (courseView == CourseView.Overview) {
+                            ScheduleOverview(display, weeks.currentPage + 1) { week ->
+                                scope.launch {
+                                    weeks.scrollToPage(week - 1)
+                                    courseView = CourseView.Week
+                                }
+                            }
+                        } else {
+                            Schedule(display, weeks, today, courseView, prewarm) { selected = it }
+                        }
                     }
                 }
                 Section.Notices, Section.More -> Placeholder(Section.entries[index], compact)
@@ -248,6 +299,7 @@ private fun CampusContent(
             pager, compact, weeks, menu != null,
             homeWeek = display?.homeWeek ?: 1, badge = display?.badge.orEmpty(),
             examWeeks = display?.examWeeks ?: IntRange.EMPTY, showWeek = display != null,
+            courseView = courseView, onCloseOverview = { courseView = CourseView.Week },
         ) { kind, bounds ->
             if (!pager.isScrollInProgress) {
                 anchor = bounds
@@ -265,13 +317,17 @@ private fun CampusContent(
             CampusDock(layer, pager, weeks)
         }
         menu?.let { kind ->
-            ScheduleMenu(kind, layer, anchor, closing, dismiss = { closing = true }) { action ->
+            ScheduleMenu(kind, layer, anchor, closing, courseView, overviewAvailable = display != null, dismiss = { closing = true }) { action ->
                 menu = null
                 closing = false
                 when (action) {
                     ScheduleMenuAction.ImportCourses -> onOpenTimetable()
                     ScheduleMenuAction.ImportExams -> onOpenExam()
                     ScheduleMenuAction.CourseSettings -> onOpenSettings()
+                    ScheduleMenuAction.Overview -> if (display != null) { courseView = CourseView.Overview }
+                    ScheduleMenuAction.Week -> courseView = CourseView.Week
+                    ScheduleMenuAction.Day -> courseView = CourseView.Day
+                    ScheduleMenuAction.ViewOptions -> Unit
                     null -> Unit
                 }
             }
