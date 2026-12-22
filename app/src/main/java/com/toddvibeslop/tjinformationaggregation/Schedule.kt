@@ -10,9 +10,6 @@ import androidx.compose.ui.graphics.lerp
 import java.time.format.DateTimeFormatter
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -30,6 +27,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -86,10 +85,10 @@ internal fun WeekTitle(weeks: PagerState, homeWeek: Int, badge: String, modifier
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("第 $week 周", color = scheme.onSurface, fontSize = 25.sp, fontWeight = FontWeight.Bold)
-        if (week == homeWeek) {
+        if (week == homeWeek && badge.isNotBlank()) {
             Text(badge, Modifier.weight(1f, fill = false), fontSize = 13.sp, color = scheme.onSurfaceVariantSummary,
                 maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        } else {
+        } else if (week != homeWeek) {
             Box(
                 Modifier.height(48.dp).press {
                     scope.launch {
@@ -491,48 +490,119 @@ private fun DayAgenda(
     }
 }
 
+private fun overviewWeeks(weeks: Set<Int>): String {
+    val ordered = weeks.sorted()
+    if (ordered.size > 2 && ordered.zipWithNext().all { (a, b) -> b - a == 2 }) {
+        val parity = if (ordered.first() % 2 == 0) "双周" else "单周"
+        return "${ordered.first()}–${ordered.last()}周\n$parity"
+    }
+    return com.toddvibeslop.tjinformationaggregation.school.importer.WeeksParser.format(weeks)
+}
+
+private data class TermCell(val day: Int, val first: Int, val last: Int, val entries: List<ScheduleEntry>)
+
+private fun termCells(entries: List<ScheduleEntry>): List<TermCell> = buildList {
+    for ((day, dayEntries) in entries.groupBy { it.day }) {
+        var first = 0
+        var last = 0
+        val group = mutableListOf<ScheduleEntry>()
+        for (lesson in dayEntries.sortedWith(compareBy({ it.first }, { it.last }, { it.title }))) {
+            if (group.isNotEmpty() && lesson.first > last) {
+                add(TermCell(day, first, last, group.toList()))
+                group.clear()
+            }
+            if (group.isEmpty()) {
+                first = lesson.first
+                last = lesson.last
+            } else last = maxOf(last, lesson.last)
+            group += lesson
+        }
+        if (group.isNotEmpty()) add(TermCell(day, first, last, group.toList()))
+    }
+}
+
 @Composable
-internal fun ScheduleOverview(display: ScheduleDisplay, selectedWeek: Int, onWeek: (Int) -> Unit) {
-    val weekCounts = remember(display.entries, display.totalWeeks) {
-        Array(display.totalWeeks) { IntArray(7) }.apply {
-            for (entry in display.entries) for (week in entry.weeks) {
-                if (week in 1..size && entry.day in 1..7) this[week - 1][entry.day - 1]++
+internal fun ScheduleOverview(display: ScheduleDisplay, choose: (ScheduleOccurrence) -> Unit) {
+    val cells = remember(display.entries) { termCells(display.entries) }
+    val dark = isSystemInDarkTheme()
+    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(top = 56.dp, start = 6.dp, end = 6.dp)) {
+        Row(Modifier.fillMaxWidth().height(38.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("节次", Modifier.width(30.dp), fontSize = 10.sp,
+                color = scheme.onSurfaceVariantSummary, textAlign = TextAlign.Center)
+            for (day in weekdays) {
+                Text("周$day", Modifier.weight(1f), fontSize = 12.sp,
+                    color = scheme.onSurface, textAlign = TextAlign.Center)
             }
         }
-    }
-    val dark = isSystemInDarkTheme()
-    val accent = if (dark) Color(0xFF93BDFF) else Color(0xFF175CB8)
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 156.dp),
-        modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(top = 56.dp),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 80.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        items((1..display.totalWeeks).toList(), key = { it }) { week ->
-            val counts = weekCounts[week - 1]
-            val monday = display.firstMonday.plusWeeks(week - 1L)
-            val sunday = monday.plusDays(6)
-            val exams = display.examsByWeek[week].orEmpty().size
-            val active = week == selectedWeek
-            val fill = if (active) lerp(scheme.surfaceContainer, accent, .10f) else scheme.surfaceContainer
-            Column(
-                Modifier.fillMaxWidth().press { onWeek(week) }.background(fill, RoundedCornerShape(18.dp)).padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                Text("第 ${week} 周", color = if (active) accent else scheme.onSurface,
-                    style = fonts.body1, fontWeight = FontWeight.SemiBold)
-                Text("${monday.monthValue}/${monday.dayOfMonth} – ${sunday.monthValue}/${sunday.dayOfMonth}",
-                    color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                    counts.forEach { count ->
-                        Box(Modifier.weight(1f).height(9.dp).background(
-                            if (count == 0) scheme.onSurface.copy(alpha = .08f)
-                            else accent.copy(alpha = (.27f + count * .18f).coerceAtMost(.85f)), CircleShape))
+        if (cells.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("还没有课程", color = scheme.onSurfaceVariantSummary, style = fonts.body2)
+            }
+            return
+        }
+        Layout(
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 80.dp),
+            content = {
+                display.periods.forEachIndexed { i, time ->
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text((i + 1).toString(), color = scheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(time.first, color = scheme.onSurfaceVariantSummary, fontSize = 9.sp)
+                        Text(time.second, color = scheme.onSurfaceVariantSummary, fontSize = 9.sp)
                     }
                 }
-                Text("${counts.sum()} 次课" + if (exams > 0) " · ${exams} 场考试" else "",
-                    color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
+                for (cell in cells) {
+                    Column(Modifier.padding(1.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        for (entry in cell.entries) {
+                            val (light, deep) = paletteFor(entry.colorSeed)
+                            val ink = Color(if (dark) light else deep)
+                            val fill = lerp(Color(if (dark) deep else light), scheme.surfaceContainer, if (dark) .16f else .08f)
+                            Column(
+                                Modifier.fillMaxWidth().press {
+                                    val week = if (display.homeWeek in entry.weeks) display.homeWeek
+                                        else entry.weeks.minOrNull() ?: display.homeWeek
+                                    val date = display.firstMonday.plusWeeks(week - 1L).plusDays(entry.day - 1L)
+                                    choose(ScheduleOccurrence(entry, week, date))
+                                }.background(fill, RoundedCornerShape(8.dp)).padding(horizontal = 3.dp, vertical = 5.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Text(entry.title, color = ink, fontSize = 11.sp, lineHeight = 13.sp,
+                                    textAlign = TextAlign.Center, fontWeight = FontWeight.Bold)
+                                Text(overviewWeeks(entry.weeks), color = ink.copy(alpha = .88f), fontSize = 9.sp,
+                                    lineHeight = 11.sp, textAlign = TextAlign.Center)
+                            }
+                        }
+                    }
+                }
+            },
+        ) { measurables, constraints ->
+            val periodCount = display.periods.size
+            val gutter = 30.dp.roundToPx().coerceAtMost(constraints.maxWidth)
+            val daySpace = constraints.maxWidth - gutter
+            fun dayStart(day: Int) = gutter + daySpace * day / 7
+            val labels = measurables.take(periodCount).map { it.measure(Constraints.fixedWidth(gutter)) }
+            val rowHeights = IntArray(periodCount) { index -> maxOf(55.dp.roundToPx(), labels[index].height + 3.dp.roundToPx()) }
+            val groups = cells.mapIndexed { index, cell ->
+                val width = dayStart(cell.day) - dayStart(cell.day - 1)
+                val placeable = measurables[periodCount + index].measure(Constraints.fixedWidth(width))
+                val rowRange = cell.first - 1 until cell.last
+                val deficit = (placeable.height - rowRange.sumOf { rowHeights[it] }).coerceAtLeast(0)
+                if (deficit > 0) {
+                    for (row in rowRange) rowHeights[row] += deficit / rowRange.count()
+                    rowHeights[rowRange.last] += deficit % rowRange.count()
+                }
+                placeable
+            }
+            val rowStarts = IntArray(periodCount + 1)
+            for (index in rowHeights.indices) rowStarts[index + 1] = rowStarts[index] + rowHeights[index]
+            layout(constraints.maxWidth, rowStarts.last().coerceAtLeast(constraints.minHeight)) {
+                labels.forEachIndexed { index, label ->
+                    label.placeRelative((gutter - label.width) / 2, rowStarts[index] + (rowHeights[index] - label.height) / 2)
+                }
+                groups.forEachIndexed { index, group ->
+                    val cell = cells[index]
+                    group.placeRelative(dayStart(cell.day - 1), rowStarts[cell.first - 1])
+                }
             }
         }
     }

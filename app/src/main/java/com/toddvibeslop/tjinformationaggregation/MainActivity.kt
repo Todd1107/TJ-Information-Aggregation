@@ -24,10 +24,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -242,7 +240,6 @@ private fun CampusContent(
     val weeks = key(display?.key) {
         rememberPagerState(initialPage = (display?.homeWeek ?: 1) - 1) { display?.totalWeeks ?: 1 }
     }
-    val scope = rememberCoroutineScope()
     var courseView by rememberSaveable { mutableStateOf(CourseView.Week) }
     var prewarm by remember { mutableStateOf(false) }
     LaunchedEffect(loading) {
@@ -280,12 +277,7 @@ private fun CampusContent(
                         Placeholder(Section.Schedule, compact = true)
                     } else {
                         if (courseView == CourseView.Overview) {
-                            ScheduleOverview(display, weeks.currentPage + 1) { week ->
-                                scope.launch {
-                                    weeks.scrollToPage(week - 1)
-                                    courseView = CourseView.Week
-                                }
-                            }
+                            ScheduleOverview(display) { selected = it }
                         } else {
                             Schedule(display, weeks, today, courseView, prewarm) { selected = it }
                         }
