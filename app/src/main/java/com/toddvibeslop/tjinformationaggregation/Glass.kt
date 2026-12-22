@@ -62,18 +62,28 @@ fun Modifier.edge(shape: Shape = CircleShape): Modifier {
 
 val LocalHeaderSurface = compositionLocalOf<() -> Float> { { 1f } }
 
+internal enum class ChipAction { Neutral, Primary, Destructive }
+
 @Composable
-fun HyperChip(label: String, modifier: Modifier = Modifier, active: Boolean = false,
-              icon: ImageVector? = null, containerColor: Color? = null, contentColor: Color? = null,
+internal fun HyperChip(label: String, modifier: Modifier = Modifier, action: ChipAction = ChipAction.Neutral,
+              icon: ImageVector? = null,
               enabled: Boolean = true, click: () -> Unit) {
     val dark = isSystemInDarkTheme()
     val shape = RoundedCornerShape(999.dp)
-    val fill by animateColorAsState(containerColor ?: if (active) scheme.secondaryContainer else scheme.surfaceContainer, Motion.settle())
-    val ink by animateColorAsState(contentColor ?: when {
+    val fillColor = when {
+        !enabled -> scheme.surfaceContainer
+        action == ChipAction.Primary -> if (dark) Color(0xFF93BDFF) else Color(0xFF175CB8)
+        action == ChipAction.Destructive -> Color.White
+        else -> scheme.surfaceContainer
+    }
+    val inkColor = when {
         !enabled -> scheme.onSurfaceVariantSummary
-        active -> scheme.onSecondaryContainer
+        action == ChipAction.Primary -> if (dark) Color(0xFF09254A) else Color.White
+        action == ChipAction.Destructive -> Color(0xFFB32632)
         else -> scheme.onSurface
-    }, Motion.settle())
+    }
+    val fill by animateColorAsState(fillColor, Motion.settle())
+    val ink by animateColorAsState(inkColor, Motion.settle())
     val shadow = if (dark) scheme.onSurface.copy(.05f) else scheme.windowDimming.copy(.04f)
     Box(modifier.height(chipHeight).then(
         if (icon != null) Modifier.width(chipHeight) else Modifier)
@@ -84,7 +94,7 @@ fun HyperChip(label: String, modifier: Modifier = Modifier, active: Boolean = fa
             .background(fill, shape).edge(shape))
         if (icon != null) Icon(icon, label, tint = ink)
         else Text(label, Modifier.padding(horizontal = 24.dp), color = ink,
-            style = fonts.body2, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+            style = fonts.body2, fontWeight = if (enabled && action != ChipAction.Neutral) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
     }
 }
 

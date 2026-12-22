@@ -136,7 +136,7 @@ internal fun ScheduleMenu(
                 this.shape = if (round == 0f) shape else RoundedCornerShape(24.dp + (height / 2 - 24.dp) * round * round)
                 clip = true
             }, contentAlignment = Alignment.Center) {
-                Frost(layer, Modifier.matchParentSize(), opacity = .96f, blurRadius = 44.dp)
+                Frost(layer, Modifier.matchParentSize(), opacity = .995f, blurRadius = 48.dp)
                 Column(Modifier.fillMaxSize().graphicsLayer {
                     alpha = if (closing) Motion.reveal(progress.value, .42f, .96f)
                         else Motion.reveal(progress.value, .38f, .78f)

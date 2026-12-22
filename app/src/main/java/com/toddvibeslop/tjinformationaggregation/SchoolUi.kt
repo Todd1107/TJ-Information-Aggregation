@@ -108,7 +108,7 @@ internal fun SchoolManagementPage(
                 InfoCard("要切换网页账户吗？", "当前学校网页会退出，下次需要重新登录。原账户的课表和考试仍保存在本机。")
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     HyperChip("取消") { confirmSwitch = false }
-                    HyperChip("确认切换") {
+                    HyperChip("确认切换", action = ChipAction.Destructive) {
                         confirmSwitch = false
                         accountExpanded = false
                         onSwitchAccount()
@@ -216,7 +216,16 @@ internal fun ImportPreviewOverlay(
                 horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
             ) {
                 HyperChip("取消", click = onCancel)
-                HyperChip("确认导入", active = true, click = onConfirm)
+                val removesEntries = when (pending) {
+                    is PendingImport.Timetable -> pending.comparison.removedCourses.isNotEmpty() ||
+                        pending.comparison.removedMeetings > 0
+                    is PendingImport.Exam -> pending.comparison.removed > 0
+                }
+                HyperChip(
+                    "确认导入",
+                    action = if (removesEntries) ChipAction.Destructive else ChipAction.Primary,
+                    click = onConfirm,
+                )
             }
         }
     }
@@ -262,7 +271,7 @@ internal fun ImportResultOverlay(state: ImportState, onDismiss: () -> Unit) {
                 style = fonts.body2,
                 textAlign = TextAlign.Center,
             )
-            HyperChip("知道了", active = true, click = onDismiss)
+            HyperChip("知道了", action = ChipAction.Primary, click = onDismiss)
         }
     }
 }

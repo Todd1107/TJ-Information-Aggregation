@@ -73,7 +73,8 @@ internal fun CalendarSettings(imported: Boolean, onImported: () -> Unit, onClose
         Text(if (imported) "已启用 · 第 1 周从 ${TongjiSchoolConfig.FIRST_MONDAY} 开始，共 ${TongjiSchoolConfig.TOTAL_WEEKS} 周"
             else "选择同济大学 2026—2027 学年第一学期校历原版 PDF，启用实际学期日期和周次。",
             color = scheme.onSurfaceVariantSummary, style = fonts.body2)
-        HyperChip(if (reading) "正在识别…" else "选择校历 PDF") {
+        HyperChip(if (reading) "正在识别…" else "选择校历 PDF",
+            action = ChipAction.Primary, enabled = !reading) {
             if (!reading) chooser.launch(arrayOf("application/pdf"))
         }
         message?.let { Text(it, color = scheme.onSurface, style = fonts.body2) }
