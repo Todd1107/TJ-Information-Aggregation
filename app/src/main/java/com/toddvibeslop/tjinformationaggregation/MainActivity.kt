@@ -1,5 +1,8 @@
 package com.toddvibeslop.tjinformationaggregation
 
+import android.app.ActivityManager
+import android.graphics.Bitmap
+import android.os.Build
 import android.os.Bundle
 import android.webkit.CookieManager
 import androidx.activity.ComponentActivity
@@ -60,6 +63,18 @@ import top.yukonga.miuix.kmp.theme.lightColorScheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val appLabel = getString(R.string.app_name)
+        if (Build.VERSION.SDK_INT >= 33) {
+            setTaskDescription(
+                ActivityManager.TaskDescription.Builder()
+                    .setLabel(appLabel)
+                    .setIcon(R.mipmap.juji_launcher)
+                    .build(),
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            setTaskDescription(ActivityManager.TaskDescription(appLabel, null as Bitmap?, 0))
+        }
         enableEdgeToEdge()
         setContent { CampusApp() }
     }

@@ -64,19 +64,19 @@ val LocalHeaderSurface = compositionLocalOf<() -> Float> { { 1f } }
 
 @Composable
 fun HyperChip(label: String, modifier: Modifier = Modifier, active: Boolean = false,
-              icon: ImageVector? = null, click: () -> Unit) {
+              icon: ImageVector? = null, accent: Color? = null, click: () -> Unit) {
     val dark = isSystemInDarkTheme()
     val shape = RoundedCornerShape(999.dp)
     val fill by animateColorAsState(if (active) scheme.secondaryContainer else scheme.surfaceContainer, Motion.settle())
-    val ink by animateColorAsState(if (active) scheme.onSecondaryContainer else scheme.onSurface, Motion.settle())
+    val ink by animateColorAsState(accent ?: if (active) scheme.onSecondaryContainer else scheme.onSurface, Motion.settle())
     val shadow = if (dark) scheme.onSurface.copy(.05f) else scheme.windowDimming.copy(.04f)
     Box(modifier.height(chipHeight).then(
         if (icon != null) Modifier.width(chipHeight) else Modifier)
         .press(click = click), contentAlignment = Alignment.Center) {
         val surface = LocalHeaderSurface.current
-        Box(Modifier.matchParentSize().graphicsLayer { alpha = surface() }
+        Box(Modifier.matchParentSize().graphicsLayer { alpha = if (accent != null) 1f else surface() }
             .dropShadow(shape, Shadow(24.dp, shadow, (-2).dp, DpOffset(0.dp,6.dp)))
-            .background(fill, shape).edge(shape))
+            .background(if (accent == null) fill else androidx.compose.ui.graphics.lerp(fill, accent, .12f), shape).edge(shape))
         if (icon != null) Icon(icon, label, tint = ink)
         else Text(label, Modifier.padding(horizontal = 24.dp), color = ink,
             style = fonts.body2, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
