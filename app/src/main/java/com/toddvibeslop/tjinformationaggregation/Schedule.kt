@@ -1,6 +1,10 @@
 package com.toddvibeslop.tjinformationaggregation
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import com.toddvibeslop.tjinformationaggregation.school.model.Exam
 import androidx.compose.ui.graphics.lerp
 import java.time.format.DateTimeFormatter
@@ -108,16 +112,22 @@ internal fun Schedule(
     today: LocalDate,
     choose: (ScheduleOccurrence) -> Unit,
 ) {
+    val entriesByWeek = remember(display.entries) {
+        buildMap<Int, MutableList<ScheduleEntry>> {
+            for (entry in display.entries) for (week in entry.weeks) {
+                getOrPut(week) { mutableListOf() }.add(entry)
+            }
+        }.mapValues { (_, entries) -> entries.groupBy { it.day } }
+    }
     HorizontalPager(
         weeks,
         Modifier.fillMaxSize().safeDrawingPadding().padding(top = 56.dp),
         flingBehavior = PagerDefaults.flingBehavior(weeks, snapAnimationSpec = Motion.paging),
+        beyondViewportPageCount = 1,
     ) { index ->
         val week = index + 1
         val monday = display.firstMonday.plusWeeks((week - 1).toLong())
-        val dayEntries = remember(display.entries, week) {
-            display.entries.filter { week in it.weeks }.groupBy { it.day }
-        }
+        val dayEntries = entriesByWeek[week].orEmpty()
         val examWeek = week in display.examWeeks
         val weekExams = display.examsByWeek[week].orEmpty()
         val scroll = rememberScrollState()
@@ -166,54 +176,63 @@ internal fun Schedule(
                 Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = 68.dp)) {
                     if (weekExams.isNotEmpty()) ExamAgenda(weekExams)
                     Box(Modifier.fillMaxWidth()) {
-                    Column {
-                        display.periods.forEachIndexed { i, time ->
-                            Row(Modifier.fillMaxWidth().height(unit), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.width(34.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        (i + 1).toString(),
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 12.sp,
-                                        lineHeight = 15.sp,
-                                        color = scheme.onSurface,
-                                    )
-                                    Text(time.first, fontSize = 9.sp, lineHeight = 11.sp, color = scheme.onSurfaceVariantSummary)
-                                    Text(time.second, fontSize = 9.sp, lineHeight = 11.sp, color = scheme.onSurfaceVariantSummary)
-                                }
-                                Box(
-                                    Modifier.fillMaxSize().padding(vertical = 0.5.dp)
-                                        .background(
-                                            scheme.onSurface.copy(alpha = if ((i / 4) % 2 == 0) .018f else .035f),
-                                            RoundedCornerShape(5.dp),
-                                        ),
+                        val rowInk = scheme.onSurface
+                        Canvas(Modifier.matchParentSize()) {
+                            val left = 34.dp.toPx()
+                            val band = unit.toPx()
+                            val inset = 0.5.dp.toPx()
+                            val width = (size.width - left).coerceAtLeast(0f)
+                            val radius = CornerRadius(5.dp.toPx())
+                            repeat(display.periods.size) { index ->
+                                drawRoundRect(
+                                    rowInk.copy(alpha = if ((index / 4) % 2 == 0) .018f else .035f),
+                                    topLeft = Offset(left, index * band + inset),
+                                    size = Size(width, band - inset * 2),
+                                    cornerRadius = radius,
                                 )
                             }
                         }
-                    }
-                    Row(Modifier.fillMaxWidth().padding(start = 34.dp)) {
-                        for (day in 1..7) {
-                            val entries = dayEntries[day].orEmpty()
-                            val laneByEntry = remember(entries) { assignLanes(entries) }
-                            val laneCount = (laneByEntry.values.maxOrNull() ?: 0) + 1
-                            Box(Modifier.weight(1f).height(grid)) {
-                                val laneWidth = dayWidth / laneCount
-                                entries.forEach { lesson ->
-                                    val lane = laneByEntry[lesson.id] ?: 0
-                                    LessonTile(
-                                        lesson = lesson,
-                                        tileWidth = laneWidth,
-                                        unit = unit,
-                                        conflicting = laneCount > 1,
-                                        modifier = Modifier.fillMaxWidth(1f / laneCount)
-                                            .offset(x = laneWidth * lane, y = unit * (lesson.first - 1)),
-                                        click = {
-                                            choose(ScheduleOccurrence(lesson, week, monday.plusDays(day - 1L)))
-                                        },
-                                    )
+                        Column(Modifier.width(34.dp)) {
+                            display.periods.forEachIndexed { i, time ->
+                                Column(Modifier.fillMaxWidth().height(unit),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center) {
+                                        Text(
+                                            (i + 1).toString(),
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.sp,
+                                            lineHeight = 15.sp,
+                                            color = scheme.onSurface,
+                                        )
+                                        Text(time.first, fontSize = 9.sp, lineHeight = 11.sp, color = scheme.onSurfaceVariantSummary)
+                                        Text(time.second, fontSize = 9.sp, lineHeight = 11.sp, color = scheme.onSurfaceVariantSummary)
                                 }
                             }
                         }
-                    }
+                        Row(Modifier.fillMaxWidth().padding(start = 34.dp)) {
+                            for (day in 1..7) {
+                                val entries = dayEntries[day].orEmpty()
+                                val laneByEntry = remember(entries) { assignLanes(entries) }
+                                val laneCount = (laneByEntry.values.maxOrNull() ?: 0) + 1
+                                Box(Modifier.weight(1f).height(grid)) {
+                                    val laneWidth = dayWidth / laneCount
+                                    entries.forEach { lesson ->
+                                        val lane = laneByEntry[lesson.id] ?: 0
+                                        LessonTile(
+                                            lesson = lesson,
+                                            tileWidth = laneWidth,
+                                            unit = unit,
+                                            conflicting = laneCount > 1,
+                                            modifier = Modifier.fillMaxWidth(1f / laneCount)
+                                                .offset(x = laneWidth * lane, y = unit * (lesson.first - 1)),
+                                            click = {
+                                                choose(ScheduleOccurrence(lesson, week, monday.plusDays(day - 1L)))
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -292,7 +311,6 @@ private fun LessonTile(
 @Composable
 internal fun LessonSheet(
     item: ScheduleOccurrence,
-    isDemo: Boolean,
     closing: Boolean,
     close: () -> Unit,
     finished: () -> Unit,
@@ -365,7 +383,7 @@ internal fun LessonSheet(
                 )
             }
             Text(
-                if (isDemo) "模拟课程，仅供预览" else "来源：同济大学教务网页导入",
+                "来源：同济大学教务网页导入",
                 Modifier.padding(start = 8.dp, top = 12.dp),
                 color = scheme.onSurfaceVariantSummary,
                 style = fonts.footnote1,

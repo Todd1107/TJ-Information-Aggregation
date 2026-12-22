@@ -32,7 +32,6 @@ internal data class ScheduleOccurrence(
 internal data class ScheduleDisplay(
     val key: String,
     val termName: String,
-    val isDemo: Boolean,
     val firstMonday: LocalDate,
     val totalWeeks: Int,
     val homeWeek: Int,
@@ -43,36 +42,6 @@ internal data class ScheduleDisplay(
     val examsByWeek: Map<Int, List<Exam>> = emptyMap(),
 )
 
-internal fun demoScheduleDisplay(today: LocalDate): ScheduleDisplay {
-    val lessons = (1..WEEK_COUNT).flatMap { lessonsFor(it) }.distinctBy {
-        listOf(it.subject.name, it.day, it.first, it.last, it.weeks.first, it.weeks.last, it.weeks.step)
-    }
-    return ScheduleDisplay(
-        key = "demo",
-        termName = "模拟课表",
-        isDemo = true,
-        firstMonday = mondayOf(today, 1),
-        totalWeeks = WEEK_COUNT,
-        homeWeek = DEMO_WEEK,
-        badge = "模拟课表",
-        periods = periods,
-        entries = lessons.map { lesson ->
-            ScheduleEntry(
-                id = "demo-${lesson.subject.name}-${lesson.day}-${lesson.first}-${lesson.last}",
-                title = lesson.subject.title,
-                teacher = lesson.subject.teacher,
-                room = lesson.subject.room,
-                day = lesson.day,
-                first = lesson.first,
-                last = lesson.last,
-                weeks = lesson.weeks.toSet(),
-                time = lesson.time,
-                colorSeed = lesson.subject.name,
-            )
-        },
-    )
-}
-
 internal fun realScheduleDisplay(snapshot: TimetableSnapshot, today: LocalDate, exams: ExamSnapshot? = null): ScheduleDisplay {
     val term = snapshot.term
     val courseColors = snapshot.courses.map { it.code }.distinct().sorted().withIndex().associate { it.value to it.index }
@@ -82,7 +51,6 @@ internal fun realScheduleDisplay(snapshot: TimetableSnapshot, today: LocalDate, 
     return ScheduleDisplay(
         key = "real-${snapshot.importedAtEpochMs}",
         termName = term.name,
-        isDemo = false,
         firstMonday = term.firstMondayDate(),
         totalWeeks = term.totalWeeks,
         homeWeek = homeWeek,
@@ -115,7 +83,6 @@ internal fun calendarScheduleDisplay(today: LocalDate, exams: ExamSnapshot? = nu
     return ScheduleDisplay(
         key = "tongji-calendar-${term.id}",
         termName = term.name,
-        isDemo = false,
         firstMonday = term.firstMondayDate(),
         totalWeeks = term.totalWeeks,
         homeWeek = term.weekOf(today).coerceIn(1, term.totalWeeks),

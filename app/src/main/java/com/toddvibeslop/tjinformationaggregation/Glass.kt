@@ -109,37 +109,24 @@ fun Modifier.capture(layer: GraphicsLayer, sampleBackdrop: () -> Boolean) = draw
 fun Frost(
     layer: GraphicsLayer,
     modifier: Modifier,
-    header: Boolean = false,
     glass: Color = scheme.surfaceVariant,
     opacity: Float = .70f,
-    blurRadius: Dp = if (header) 80.dp else 24.dp,
+    blurRadius: Dp = 24.dp,
     sampleBackdrop: () -> Boolean = { true },
 ) {
     val sample by rememberUpdatedState(sampleBackdrop)
     val live by remember { derivedStateOf { sample() } }
-    if (!live) {
-        val solid = if (header) scheme.surface else glass
-        Box(modifier.background(solid))
-        return
-    }
     var origin by remember { mutableStateOf(Offset.Zero) }
-    val tint = if (header) scheme.surface.copy(if (isSystemInDarkTheme()) .95f else 1f)
-        else glass.copy(opacity)
-    val mask = Brush.verticalGradient(0f to Color.White, .8f to Color.White, 1f to Color.Transparent)
-    Box(modifier.onGloballyPositioned { origin = it.positionInRoot() }
-        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; clip = true }
-        .drawWithContent {
-            drawContent()
-            drawRect(tint)
-            if (header) drawRect(mask, blendMode = BlendMode.DstIn)
-        }) {
-        Canvas(Modifier.matchParentSize().blur(blurRadius)) {
-            if (android.os.Build.VERSION.SDK_INT >= 31) {
+    val tint = glass.copy(opacity)
+    Box(modifier.onGloballyPositioned { origin = it.positionInRoot() }) {
+        if (live && android.os.Build.VERSION.SDK_INT >= 31) {
+            Canvas(Modifier.matchParentSize().blur(blurRadius)) {
                 drawContext.canvas.save()
-                if (!header) drawContext.canvas.translate(-origin.x, -origin.y)
+                drawContext.canvas.translate(-origin.x, -origin.y)
                 drawLayer(layer)
                 drawContext.canvas.restore()
-            } else drawRect(tint.copy(.76f))
+            }
         }
+        Box(Modifier.matchParentSize().background(if (live) tint else glass))
     }
 }

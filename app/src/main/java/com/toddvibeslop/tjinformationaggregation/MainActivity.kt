@@ -81,7 +81,7 @@ class MainActivity : ComponentActivity() {
 }
 
 internal enum class Section(val title: String, val icon: ImageVector, val headline: String, val hint: String = "") {
-    Schedule("课表", Icons.Filled.CalendarMonth, ""),
+    Schedule("课表", Icons.Filled.CalendarMonth, "还没有课表", "点右上角导入课程"),
     Notices("通知", Icons.Filled.Notifications, "通知尚未开放", "将汇总学校与课程平台的消息"),
     More("其他", Icons.Filled.GridView, "暂无其他功能"),
     Profile("我的", Icons.Filled.Person, "学校网页导入"),
@@ -122,11 +122,11 @@ private fun CampusApp() {
         var settingsOpen by remember { mutableStateOf(false) }
         val display = remember(timetable, exams, today, hasCalendar) {
             timetable?.let { realScheduleDisplay(it, today, exams) }
-                ?: if (hasCalendar || exams != null) calendarScheduleDisplay(today, exams) else demoScheduleDisplay(today)
+                ?: if (hasCalendar || exams != null) calendarScheduleDisplay(today, exams) else null
         }
         var webTask by remember { mutableStateOf<WebPurpose?>(null) }
         Box(Modifier.fillMaxSize().background(scheme.background)) {
-            key(display.key) {
+            key(display?.key) {
                 CampusContent(
                     display = display,
                     today = today,
@@ -204,7 +204,7 @@ private fun SecondaryPage(visible: Boolean, content: @Composable () -> Unit) {
 
 @Composable
 private fun CampusContent(
-    display: ScheduleDisplay,
+    display: ScheduleDisplay?,
     today: LocalDate,
     onOpenTimetable: () -> Unit,
     onOpenExam: () -> Unit,
@@ -212,7 +212,7 @@ private fun CampusContent(
     onOpenSettings: () -> Unit,
 ) {
     val pager = rememberPagerState { Section.entries.size }
-    val weeks = rememberPagerState(initialPage = display.homeWeek - 1) { display.totalWeeks }
+    val weeks = rememberPagerState(initialPage = (display?.homeWeek ?: 1) - 1) { display?.totalWeeks ?: 1 }
     var selected by remember { mutableStateOf<ScheduleOccurrence?>(null) }
     var dismissing by remember { mutableStateOf(false) }
     val blur by animateDpAsState(if (selected != null && !dismissing) 12.dp else 0.dp, Motion.settle())
@@ -228,17 +228,26 @@ private fun CampusContent(
             pager,
             Modifier.fillMaxSize().capture(layer) { !pager.isScrollInProgress && !weeks.isScrollInProgress },
             flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = Motion.paging),
+            // Keep the four root pages composed so cross-tab motion does not build each page mid-flight.
+            beyondViewportPageCount = Section.entries.lastIndex,
             userScrollEnabled = menu == null && pager.settledPage != 0,
         ) { index ->
             when (Section.entries[index]) {
-                Section.Schedule -> Schedule(display, weeks, today) { selected = it }
+                Section.Schedule -> {
+                    if (display == null || (display.entries.isEmpty() && display.examsByWeek.isEmpty())) {
+                        Placeholder(Section.Schedule, compact = true)
+                    } else {
+                        Schedule(display, weeks, today) { selected = it }
+                    }
+                }
                 Section.Notices, Section.More -> Placeholder(Section.entries[index], compact)
                 Section.Profile -> ProfilePage(compact, onOpenSchool = onOpenSchool)
             }
         }
         CampusHeader(
-            pager, layer, compact, weeks, menu != null,
-            homeWeek = display.homeWeek, badge = if (weeks.currentPage + 1 in display.examWeeks) "考试周" else display.badge,
+            pager, compact, weeks, menu != null,
+            homeWeek = display?.homeWeek ?: 1, badge = display?.badge.orEmpty(),
+            examWeeks = display?.examWeeks ?: IntRange.EMPTY, showWeek = display != null,
         ) { kind, bounds ->
             if (!pager.isScrollInProgress) {
                 anchor = bounds
@@ -269,7 +278,7 @@ private fun CampusContent(
         }
     }
     selected?.let { item ->
-        LessonSheet(item, display.isDemo, dismissing, close = { dismissing = true }) {
+        LessonSheet(item, dismissing, close = { dismissing = true }) {
             selected = null
             dismissing = false
         }

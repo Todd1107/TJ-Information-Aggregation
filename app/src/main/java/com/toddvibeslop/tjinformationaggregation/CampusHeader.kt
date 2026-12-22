@@ -40,18 +40,28 @@ internal enum class ScheduleMenuAction(val label: String, val icon: ImageVector)
 
 @Composable
 internal fun CampusHeader(
-    pager: PagerState, layer: GraphicsLayer, compact: Boolean, weeks: PagerState, menu: Boolean,
-    homeWeek: Int, badge: String,
+    pager: PagerState, compact: Boolean, weeks: PagerState, menu: Boolean,
+    homeWeek: Int, badge: String, examWeeks: IntRange, showWeek: Boolean,
     open: (HeaderMenu, Rect) -> Unit
 ) {
     var importRect by remember { mutableStateOf(Rect.Zero) }
     var moreRect by remember { mutableStateOf(Rect.Zero) }
     val extra = if (compact || pager.currentPage == 0) 0.dp else 68.dp
     Box(Modifier.fillMaxWidth()) {
-        Frost(layer, Modifier.matchParentSize(), header = true,
-            sampleBackdrop = { !pager.isScrollInProgress && !weeks.isScrollInProgress })
+        val headerColor = scheme.surface
+        Box(Modifier.matchParentSize().background(
+            Brush.verticalGradient(.78f to headerColor, 1f to headerColor.copy(alpha = 0f)),
+        ))
         Box(Modifier.statusBarsPadding().fillMaxWidth().height(56.dp + extra)) {
-            if (pager.currentPage == 0) WeekTitle(weeks, homeWeek, badge, Modifier.fillMaxWidth().padding(end = 116.dp)) else HorizontalTitles(pager, extra)
+            if (pager.currentPage == 0) {
+                if (showWeek) {
+                    WeekTitle(weeks, homeWeek, if (weeks.currentPage + 1 in examWeeks) "考试周" else badge,
+                        Modifier.fillMaxWidth().padding(end = 116.dp))
+                } else {
+                    Text("课表", Modifier.height(56.dp).wrapContentHeight().padding(start = 16.dp),
+                        style = fonts.title3, color = scheme.onSurface, fontWeight = FontWeight.Medium)
+                }
+            } else HorizontalTitles(pager, extra)
             Row(Modifier.align(Alignment.TopEnd).height(56.dp).padding(end = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
