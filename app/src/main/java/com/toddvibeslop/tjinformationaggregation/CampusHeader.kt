@@ -30,9 +30,6 @@ import top.yukonga.miuix.kmp.icon.extended.More
 import top.yukonga.miuix.kmp.icon.extended.Import
 import top.yukonga.miuix.kmp.theme.miuixShape
 
-private val importBlue @Composable get() =
-    if (isSystemInDarkTheme()) Color(0xFF8DBBFF) else Color(0xFF175CB8)
-
 internal enum class HeaderMenu { Import, More }
 
 internal enum class ScheduleMenuAction(val label: String, val icon: ImageVector) {
@@ -65,7 +62,7 @@ internal fun CampusHeader(
                         HyperChip("导入", Modifier.onGloballyPositioned { importRect = it.boundsInRoot() }
                             .graphicsLayer {
                                 alpha = if (menu) 0f else (1f - pager.currentPage - pager.currentPageOffsetFraction).coerceIn(0f, 1f)
-                            }, icon = MiuixIcons.Import, accent = importBlue) { open(HeaderMenu.Import, importRect) }
+                            }, icon = MiuixIcons.Import) { open(HeaderMenu.Import, importRect) }
                     }
                     if (showMore) {
                         HyperChip("更多", Modifier.onGloballyPositioned { moreRect = it.boundsInRoot() }.graphicsLayer {
@@ -160,7 +157,7 @@ internal fun ScheduleMenu(
                 }
                 Icon(if (importing) MiuixIcons.Import else MiuixIcons.More, null, Modifier.fillMaxSize(.55f).graphicsLayer {
                     alpha = 1f - Motion.reveal(progress.value, .01f, .18f)
-                }, tint = if (importing) importBlue else scheme.onSurface)
+                }, tint = scheme.onSurface)
                 Box(Modifier.matchParentSize().graphicsLayer { alpha = Motion.reveal(progress.value, .38f, .78f) }.edge(shape))
             }
         }

@@ -46,8 +46,8 @@ object Motion {
     val button = SinkFeedback(animationSpec = release())
 }
 
-fun Modifier.press(longClick: (() -> Unit)? = null, click: () -> Unit) =
-    combinedClickable(interactionSource = null, indication = Motion.button,
+fun Modifier.press(longClick: (() -> Unit)? = null, enabled: Boolean = true, click: () -> Unit) =
+    combinedClickable(enabled = enabled, interactionSource = null, indication = Motion.button,
         onLongClick = longClick, onClick = click)
 
 @Composable
@@ -64,19 +64,24 @@ val LocalHeaderSurface = compositionLocalOf<() -> Float> { { 1f } }
 
 @Composable
 fun HyperChip(label: String, modifier: Modifier = Modifier, active: Boolean = false,
-              icon: ImageVector? = null, accent: Color? = null, click: () -> Unit) {
+              icon: ImageVector? = null, containerColor: Color? = null, contentColor: Color? = null,
+              enabled: Boolean = true, click: () -> Unit) {
     val dark = isSystemInDarkTheme()
     val shape = RoundedCornerShape(999.dp)
-    val fill by animateColorAsState(if (active) scheme.secondaryContainer else scheme.surfaceContainer, Motion.settle())
-    val ink by animateColorAsState(accent ?: if (active) scheme.onSecondaryContainer else scheme.onSurface, Motion.settle())
+    val fill by animateColorAsState(containerColor ?: if (active) scheme.secondaryContainer else scheme.surfaceContainer, Motion.settle())
+    val ink by animateColorAsState(contentColor ?: when {
+        !enabled -> scheme.onSurfaceVariantSummary
+        active -> scheme.onSecondaryContainer
+        else -> scheme.onSurface
+    }, Motion.settle())
     val shadow = if (dark) scheme.onSurface.copy(.05f) else scheme.windowDimming.copy(.04f)
     Box(modifier.height(chipHeight).then(
         if (icon != null) Modifier.width(chipHeight) else Modifier)
-        .press(click = click), contentAlignment = Alignment.Center) {
+        .press(enabled = enabled, click = click), contentAlignment = Alignment.Center) {
         val surface = LocalHeaderSurface.current
-        Box(Modifier.matchParentSize().graphicsLayer { alpha = if (accent != null) 1f else surface() }
+        Box(Modifier.matchParentSize().graphicsLayer { alpha = surface() }
             .dropShadow(shape, Shadow(24.dp, shadow, (-2).dp, DpOffset(0.dp,6.dp)))
-            .background(if (accent == null) fill else androidx.compose.ui.graphics.lerp(fill, accent, .12f), shape).edge(shape))
+            .background(fill, shape).edge(shape))
         if (icon != null) Icon(icon, label, tint = ink)
         else Text(label, Modifier.padding(horizontal = 24.dp), color = ink,
             style = fonts.body2, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1)

@@ -16,6 +16,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -333,9 +335,13 @@ fun SchoolWebScreen(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.Center,
             ) {
+                val canImport = ready && !busy
+                val dark = isSystemInDarkTheme()
                 HyperChip(
                     label = if (importKind == ImportKind.TIMETABLE) "导入当前学期" else "导入有日期的考试",
-                    active = ready && !busy,
+                    enabled = canImport,
+                    containerColor = if (!canImport) null else if (dark) Color(0xFF93BDFF) else Color(0xFF175CB8),
+                    contentColor = if (!canImport) null else if (dark) Color(0xFF09254A) else Color.White,
                     click = {
                         if (!ready || busy) return@HyperChip
                         val script = extractionScript ?: return@HyperChip
