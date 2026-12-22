@@ -30,14 +30,14 @@ import top.yukonga.miuix.kmp.theme.miuixShape
 
 @Composable
 internal fun CampusHeader(
-    pager: PagerState, layer: GraphicsLayer, compact: Boolean, menu: Boolean,
+    pager: PagerState, layer: GraphicsLayer, compact: Boolean, weeks: PagerState, menu: Boolean,
     onAnchor: (Rect) -> Unit, open: () -> Unit
 ) {
-    val extra = if (compact) 0.dp else 68.dp
+    val extra = if (compact || pager.currentPage == 0) 0.dp else 68.dp
     Box(Modifier.fillMaxWidth()) {
         Frost(layer, Modifier.matchParentSize(), header = true)
         Box(Modifier.statusBarsPadding().fillMaxWidth().height(56.dp + extra)) {
-            HorizontalTitles(pager, extra)
+            if (pager.currentPage == 0) WeekTitle(weeks) else HorizontalTitles(pager, extra)
             Row(Modifier.align(Alignment.TopEnd).height(56.dp).padding(end = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -65,7 +65,7 @@ internal fun CampusHeader(
 private fun HorizontalTitles(pager: PagerState, extra: Dp) {
     Box(Modifier.fillMaxWidth().clipToBounds().padding(top = extra).height(56.dp)) {
         Section.entries.forEachIndexed { index, section ->
-            if (kotlin.math.abs(index - pager.currentPage) <= 1) {
+            if (index != 0 && kotlin.math.abs(index - pager.currentPage) <= 1) {
                 Box(Modifier.fillMaxSize().graphicsLayer {
                     translationX = (index - pager.currentPage - pager.currentPageOffsetFraction) * size.width
                 }.padding(start = 16.dp), contentAlignment = Alignment.CenterStart) {

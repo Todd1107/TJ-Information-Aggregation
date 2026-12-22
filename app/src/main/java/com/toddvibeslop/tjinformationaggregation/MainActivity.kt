@@ -1,6 +1,9 @@
 package com.toddvibeslop.tjinformationaggregation
 
 import android.os.Bundle
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.ui.draw.blur
+import java.time.LocalDate
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.ui.graphics.rememberGraphicsLayer
@@ -38,7 +41,7 @@ class MainActivity : ComponentActivity() {
 }
 
 internal enum class Section(val title: String, val icon: ImageVector, val headline: String, val hint: String = "") {
-    Schedule("课表", Icons.Filled.CalendarMonth, "课表尚未开放", "将支持从教务网站导入"),
+    Schedule("课表", Icons.Filled.CalendarMonth, ""),
     Notices("通知", Icons.Filled.Notifications, "通知尚未开放", "将汇总学校与课程平台的消息"),
     More("其他", Icons.Filled.GridView, "暂无其他功能"),
     Profile("我的", Icons.Filled.Person, "个人设置尚未开放", "将支持管理账户与同步设置")
@@ -55,23 +58,31 @@ private fun CampusApp() {
     )
     MiuixTheme(colors = colors) {
         val pager = rememberPagerState { Section.entries.size }
+        val weeks = rememberPagerState(initialPage = DEMO_WEEK - 1) { WEEK_COUNT }
+        val today = remember { LocalDate.now() }
+        var selected by remember { mutableStateOf<Occurrence?>(null) }
+        var dismissing by remember { mutableStateOf(false) }
+        val blur by animateDpAsState(if (selected != null && !dismissing) 12.dp else 0.dp, Motion.settle())
         val layer = rememberGraphicsLayer()
         var anchor by remember { mutableStateOf(Rect.Zero) }
         var menu by remember { mutableStateOf(false) }
         var closing by remember { mutableStateOf(false) }
         val compact = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() < 560.dp }
-        Box(Modifier.fillMaxSize().background(colors.background)) {
+        Box(Modifier.fillMaxSize().background(colors.background).blur(blur)) {
             HorizontalPager(
                 pager, Modifier.fillMaxSize().capture(layer),
                 flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = Motion.paging),
-                userScrollEnabled = !menu
+                userScrollEnabled = !menu && pager.settledPage != 0
             ) { index ->
-                Placeholder(Section.entries[index], compact)
+                if (index == 0) Schedule(weeks, today) { selected = it }
+                else Placeholder(Section.entries[index], compact)
             }
-            CampusHeader(pager, layer, compact, menu, { anchor = it }) {
+            CampusHeader(pager, layer, compact, weeks, menu, { anchor = it }) {
                 if (!pager.isScrollInProgress) menu = true
             }
-            Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 12.dp)) {
+            Box(Modifier.align(Alignment.BottomCenter).padding(bottom = maxOf(
+                24.dp, WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            ))) {
                 CampusDock(layer, pager)
             }
             if (menu) {
@@ -79,6 +90,12 @@ private fun CampusApp() {
                     menu = false
                     closing = false
                 }
+            }
+        }
+        selected?.let { item ->
+            LessonSheet(item, dismissing, { dismissing = true }) {
+                selected = null
+                dismissing = false
             }
         }
     }

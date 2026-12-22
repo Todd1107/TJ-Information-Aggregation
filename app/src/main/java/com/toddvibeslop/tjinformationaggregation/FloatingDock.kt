@@ -72,8 +72,8 @@ internal fun CampusDock(layer: GraphicsLayer, pager: PagerState) {
     fun travel() = if (followPager) pager.currentPage + pager.currentPageOffsetFraction else animatedTravel
     val pressure by animateFloatAsState(if (touched != null) 1f else 0f,
         if (touched != null) Motion.touch() else Motion.release())
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-        val width = minOf(maxWidth, 340.dp)
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        val width = minOf(maxWidth * .87f, 328.dp)
         Box(Modifier.width(width)) {
             Box(Modifier.fillMaxWidth().floatingSurface().selectableGroup()
                 .pointerInput(Unit) {
@@ -107,9 +107,9 @@ internal fun CampusDock(layer: GraphicsLayer, pager: PagerState) {
                 val shade = scheme.onSurface
                 // One shared highlight. It compresses under the finger and follows the pager on page swipes.
                 Box(Modifier.matchParentSize()) {
-                    Box(Modifier.fillMaxWidth(1f / Section.entries.size).fillMaxHeight().padding(4.dp)
+                    Box(Modifier.fillMaxWidth(1f / Section.entries.size).fillMaxHeight().padding(3.dp)
                         .graphicsLayer {
-                            val inset = 4.dp.toPx()
+                            val inset = 3.dp.toPx()
                             val p = pressure.coerceIn(0f, 1f)
                             val stretch = minOf(inset, size.width * .045f) * p
                             val x = travel()
@@ -119,7 +119,7 @@ internal fun CampusDock(layer: GraphicsLayer, pager: PagerState) {
                             alpha = (if (dark) .15f else .065f) + .09f * p
                         }.background(shade, CircleShape))
                 }
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 56.dp)) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 52.dp)) {
                     Section.entries.forEachIndexed { i, section ->
                         Column(Modifier.weight(1f).fillMaxHeight()
                             .semantics(mergeDescendants = true) {
