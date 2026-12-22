@@ -1,0 +1,12 @@
+# TJ Information Aggregation
+
+面向日常校园生活的 Android 信息聚合应用。当前版本 **alpha-0.1.0** 只提供导航和占位页。默认进入课表，可点按底栏或左右滑动切换课表、通知、其他、我的。未接入账号、网络、课程数据、系统通知或后台任务。
+
+- [实施方案与验收条件](docs/plan.md)
+- [界面与动效规范](docs/design.md)
+
+## 本地运行
+
+用 Android Studio 打开根目录，使用 JDK 25、Android SDK 37 和项目自带的 Gradle Wrapper。Windows 下运行 `.\gradlew.bat :app:assembleDebug`，产物为 app/build/outputs/apk/debug/app-debug.apk。支持 Android 10 及以上。调试包仅供开发验证。
+
+界面入口在 [MainActivity.kt](app/src/main/java/com/toddvibeslop/tjinformationaggregation/MainActivity.kt)。使用 Kotlin、Jetpack Compose 和 Miuix 0.8.8。预览阶段版本名统一采用 alpha-主版本.次版本.修订号，每次分发递增 versionCode。
