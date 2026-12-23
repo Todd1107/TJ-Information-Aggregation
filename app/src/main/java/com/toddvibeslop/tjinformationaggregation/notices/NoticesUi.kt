@@ -1,6 +1,8 @@
 package com.toddvibeslop.tjinformationaggregation.notices
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -28,10 +30,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -49,10 +56,12 @@ import com.toddvibeslop.tjinformationaggregation.notices.data.NoticeSyncEntity
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
+import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 
 private val noticeTimeFormatter: DateTimeFormatter =
     DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.of("Asia/Shanghai"))
@@ -76,6 +85,12 @@ internal fun NoticesPage(
     var tokenEntryExpanded by rememberSaveable { mutableStateOf(false) }
     var confirmRemove by rememberSaveable { mutableStateOf(false) }
     var showAssignments by rememberSaveable { mutableStateOf(false) }
+    var collapsedSections by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val toggleSection: (String) -> Unit = { id ->
+        collapsedSections = ArrayList(
+            if (id in collapsedSections) collapsedSections - id else collapsedSections + id,
+        )
+    }
     val topPadding = if (compact) 56.dp else 124.dp
     val tokenEntryVisible = state.connected && (tokenEntryExpanded || state.syncState?.requiresReauth == true)
 
@@ -196,7 +211,7 @@ internal fun NoticesPage(
                         if (state.syncing) "正在同步，请稍候。" else "点“立即同步”读取作业名称、截止时间和提交状态。",
                     )
                 } else {
-                    AssignmentList(state.assignments, onOpenAssignment)
+                    AssignmentList(state.assignments, collapsedSections, toggleSection, onOpenAssignment)
                 }
             } else if (state.notices.isEmpty()) {
                 NoticeInfoCard(
@@ -204,8 +219,17 @@ internal fun NoticesPage(
                     if (state.syncing) "正在同步，请稍候。" else "点“立即同步”读取课程公告。同步后的内容保存在本机，断网时仍可查看。",
                 )
             } else {
-                state.notices.forEach { notice ->
-                    NoticeRow(notice) { onOpenNotice(notice.remoteId) }
+                val byCourse = remember(state.notices) { state.notices.groupBy { it.courseId } }
+                byCourse.forEach { (courseId, notices) ->
+                    val sectionId = "announcements:$courseId"
+                    val expanded = sectionId !in collapsedSections
+                    val title = notices.first().courseName.ifBlank { "其他 Canvas 公告" }
+                    val unread = notices.count { !it.isRead }
+                    val count = "${notices.size} 条" + if (unread > 0) " · $unread 未读" else ""
+                    FoldableSectionHeader(title, count, expanded) { toggleSection(sectionId) }
+                    if (expanded) {
+                        notices.forEach { notice -> NoticeRow(notice) { onOpenNotice(notice.remoteId) } }
+                    }
                 }
             }
         }
@@ -436,7 +460,12 @@ private fun submissionTypeLabels(raw: String): String =
         .joinToString("、") { submissionTypeLabel(it) }
 
 @Composable
-private fun AssignmentList(assignments: List<AssignmentEntity>, onOpen: (String) -> Unit) {
+private fun AssignmentList(
+    assignments: List<AssignmentEntity>,
+    collapsedSections: Collection<String>,
+    toggleSection: (String) -> Unit,
+    onOpen: (String) -> Unit,
+) {
     val now = remember(assignments) { System.currentTimeMillis() }
     val upcoming = assignments.filter { it.dueAtEpochMs?.let { due -> due >= now } == true }
         .sortedBy { it.dueAtEpochMs }
@@ -444,24 +473,39 @@ private fun AssignmentList(assignments: List<AssignmentEntity>, onOpen: (String)
         .sortedByDescending { it.dueAtEpochMs }
     val undated = assignments.filter { it.dueAtEpochMs == null }
 
-    if (upcoming.isNotEmpty()) {
-        AssignmentSectionHeader("即将截止", upcoming.size)
-        upcoming.forEach { AssignmentRow(it, now, onOpen) }
-    }
-    if (past.isNotEmpty()) {
-        AssignmentSectionHeader("已截止", past.size)
-        past.forEach { AssignmentRow(it, now, onOpen) }
-    }
-    if (undated.isNotEmpty()) {
-        AssignmentSectionHeader("未设截止时间", undated.size)
-        undated.forEach { AssignmentRow(it, now, onOpen) }
+    val sections = listOf(
+        Triple("assignments:upcoming", "即将截止", upcoming),
+        Triple("assignments:past", "已截止", past),
+        Triple("assignments:undated", "未设截止时间", undated),
+    )
+    for ((id, title, items) in sections) {
+        if (items.isEmpty()) continue
+        val expanded = id !in collapsedSections
+        FoldableSectionHeader(title, "${items.size} 项", expanded) { toggleSection(id) }
+        if (expanded) {
+            items.forEach { AssignmentRow(it, now, onOpen) }
+        }
     }
 }
 
 @Composable
-private fun AssignmentSectionHeader(title: String, count: Int) {
+private fun FoldableSectionHeader(title: String, count: String, expanded: Boolean, onToggle: () -> Unit) {
+    val rotation by animateFloatAsState(
+        if (expanded) 90f else 0f,
+        animationSpec = tween(150),
+        label = "通知分组箭头",
+    )
     Row(
-        Modifier.fillMaxWidth().padding(top = 4.dp),
+        Modifier.fillMaxWidth()
+            .semantics {
+                heading()
+                role = Role.Button
+                stateDescription = if (expanded) "已展开" else "已折叠"
+            }
+            .press(click = onToggle)
+            .background(scheme.surfaceContainer, RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -471,7 +515,9 @@ private fun AssignmentSectionHeader(title: String, count: Int) {
             style = fonts.body1,
             fontWeight = FontWeight.Medium,
         )
-        Text("$count 项", color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
+        Text(count, color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
+        Icon(MiuixIcons.ChevronForward, null, Modifier.size(19.dp).rotate(rotation),
+            tint = scheme.onSurfaceVariantSummary)
     }
 }
 
