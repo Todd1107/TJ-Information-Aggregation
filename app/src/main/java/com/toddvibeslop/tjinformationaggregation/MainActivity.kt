@@ -58,6 +58,11 @@ import com.toddvibeslop.tjinformationaggregation.school.ImportState
 import com.toddvibeslop.tjinformationaggregation.school.SchoolViewModel
 import com.toddvibeslop.tjinformationaggregation.school.web.SchoolWebScreen
 import com.toddvibeslop.tjinformationaggregation.school.web.WebPurpose
+import com.toddvibeslop.tjinformationaggregation.notices.NoticeDetailPage
+import com.toddvibeslop.tjinformationaggregation.notices.AssignmentDetailPage
+import com.toddvibeslop.tjinformationaggregation.notices.NoticesPage
+import com.toddvibeslop.tjinformationaggregation.notices.NoticesUiState
+import com.toddvibeslop.tjinformationaggregation.notices.NoticesViewModel
 import java.time.LocalDate
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -87,7 +92,7 @@ class MainActivity : ComponentActivity() {
 
 internal enum class Section(val title: String, val icon: ImageVector, val headline: String, val hint: String = "") {
     Schedule("课表", Icons.Filled.CalendarMonth, "还没有课表", "点右上角导入课程"),
-    Notices("通知", Icons.Filled.Notifications, "通知尚未开放", "将汇总学校与课程平台的消息"),
+    Notices("通知", Icons.Filled.Notifications, "暂无通知", "连接 Canvas 后可手动同步课程公告"),
     More("其他", Icons.Filled.GridView, "暂无其他功能"),
     Profile("我的", Icons.Filled.Person, "学校网页导入"),
 }
@@ -105,6 +110,11 @@ private fun CampusApp() {
         return
     }
     val viewModel: SchoolViewModel = viewModel(factory = factory)
+    val noticesFactory = remember(context.applicationContext) {
+        NoticesViewModel.factory(context.applicationContext)
+    }
+    val noticesViewModel: NoticesViewModel = viewModel(factory = noticesFactory)
+    val noticesState by noticesViewModel.state.collectAsState()
     val snapshots by viewModel.scheduleSnapshots.collectAsState()
     val timetable = snapshots?.timetable
     val exams = snapshots?.exams
@@ -134,6 +144,10 @@ private fun CampusApp() {
         var hasCalendar by remember { mutableStateOf(calendarPrefs.getBoolean("tongji_2026_1", false)) }
         var schoolOpen by remember { mutableStateOf(false) }
         var settingsOpen by remember { mutableStateOf(false) }
+        var selectedNoticeId by remember { mutableStateOf<String?>(null) }
+        val selectedNotice = noticesState.notices.firstOrNull { it.remoteId == selectedNoticeId }
+        var selectedAssignmentId by remember { mutableStateOf<String?>(null) }
+        val selectedAssignment = noticesState.assignments.firstOrNull { it.remoteId == selectedAssignmentId }
         val schedule by produceState<ScheduleStartup>(ScheduleStartup.Loading, snapshots, today, hasCalendar) {
             val loaded = snapshots ?: return@produceState
             value = withContext(Dispatchers.Default) {
@@ -154,6 +168,17 @@ private fun CampusApp() {
                 onOpenExam = { webTask = WebPurpose.EXAM },
                 onOpenSchool = { schoolOpen = true },
                 onOpenSettings = { settingsOpen = true },
+                noticesState = noticesState,
+                onConnectCanvas = noticesViewModel::connect,
+                onSyncNotices = noticesViewModel::syncNow,
+                onRemoveCanvasCredential = noticesViewModel::removeCredential,
+                onMarkAllRead = noticesViewModel::markAllRead,
+                onOpenNotice = { remoteId ->
+                    selectedNoticeId = remoteId
+                    noticesViewModel.markRead(remoteId, true)
+                },
+                onOpenAssignment = { remoteId -> selectedAssignmentId = remoteId },
+                onDismissNoticeMessage = noticesViewModel::dismissMessage,
             )
             SecondaryPage(visible = schoolOpen) {
                 SchoolManagementPage(
@@ -179,6 +204,25 @@ private fun CampusApp() {
                     calendarPrefs.edit().putBoolean("tongji_2026_1", true).apply()
                     hasCalendar = true
                 }, onClose = { settingsOpen = false })
+            }
+            if (selectedNotice != null) {
+                SecondaryPage(visible = true) {
+                    NoticeDetailPage(
+                        notice = selectedNotice,
+                        onClose = { selectedNoticeId = null },
+                        onToggleRead = {
+                            noticesViewModel.markRead(selectedNotice.remoteId, !selectedNotice.isRead)
+                        },
+                    )
+                }
+            }
+            if (selectedAssignment != null) {
+                SecondaryPage(visible = true) {
+                    AssignmentDetailPage(
+                        assignment = selectedAssignment,
+                        onClose = { selectedAssignmentId = null },
+                    )
+                }
             }
             when (val state = importState) {
                 is ImportState.Preview -> ImportPreviewOverlay(
@@ -235,6 +279,14 @@ private fun CampusContent(
     onOpenExam: () -> Unit,
     onOpenSchool: () -> Unit,
     onOpenSettings: () -> Unit,
+    noticesState: NoticesUiState,
+    onConnectCanvas: (String) -> Unit,
+    onSyncNotices: () -> Unit,
+    onRemoveCanvasCredential: () -> Unit,
+    onMarkAllRead: () -> Unit,
+    onOpenNotice: (String) -> Unit,
+    onOpenAssignment: (String) -> Unit,
+    onDismissNoticeMessage: () -> Unit,
 ) {
     val pager = rememberPagerState { Section.entries.size }
     val weeks = key(display?.key) {
@@ -283,7 +335,18 @@ private fun CampusContent(
                         }
                     }
                 }
-                Section.Notices, Section.More -> Placeholder(Section.entries[index], compact)
+                Section.Notices -> NoticesPage(
+                    compact = compact,
+                    state = noticesState,
+                    onConnect = onConnectCanvas,
+                    onSync = onSyncNotices,
+                    onRemoveCredential = onRemoveCanvasCredential,
+                    onMarkAllRead = onMarkAllRead,
+                    onOpenNotice = onOpenNotice,
+                    onOpenAssignment = onOpenAssignment,
+                    onDismissMessage = onDismissNoticeMessage,
+                )
+                Section.More -> Placeholder(Section.entries[index], compact)
                 Section.Profile -> ProfilePage(compact, onOpenSchool = onOpenSchool)
             }
         }
