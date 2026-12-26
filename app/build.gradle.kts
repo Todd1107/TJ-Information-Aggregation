@@ -16,8 +16,8 @@ android {
         applicationId = "com.toddvibeslop.tjinformationaggregation"
         minSdk = 29
         targetSdk = 37
-        versionCode = 21
-        versionName = "alpha-0.3.6"
+        versionCode = 22
+        versionName = "alpha-0.3.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -4,17 +4,17 @@
 
 阶段性实现与验证汇报见 [Canvas 通知与作业截止时间接入汇报（2026-12-23）](canvas-integration-report.md)。
 
-## 当前实现状态（2026-12-23 08:30 更新）
+## 当前实现状态
 
 - 令牌来源：用户在 Canvas 设置中自行生成的个人访问令牌。管理入口由「通知页粘贴」改为「我的 → 学校信息管理 → Canvas 通知与令牌」，通知页不再有令牌输入框。令牌页提供「打开 Canvas」「读取剪贴板」「验证并同步」和「移除访问令牌」。自动读取仅为剪贴板行为：从应用主动打开 Canvas 设置后返回时，尝试将剪贴板中符合格式的令牌填入输入框，但不会自动保存，也没有自动续期。官方 Canvas 个人访问令牌没有到期查询或刷新/续期接口，无法自动读取有效期，也无法后台自动生成新令牌；Canvas 返回 401 即表示「需要重新验证」。应用不把令牌写入仓库、APK、日志或备份；当前环境没有核实学校对第三方应用接入的审批，不能表述为学校批准的 OAuth 集成。
 - 存储：Android Keystore 中不可导出的 AES 密钥 + AndroidKeyStore AES/GCM/NoPadding；每次保存生成新的随机 IV；密文和本地账户分区键一起写入 `noBackupFilesDir/canvas_credential.v1`。备份与设备迁移已整体排除。相同令牌重新保存沿用分区；不同令牌验证成功后清除旧 Canvas 分区并建立新分区。
 - 官方 API：`GET https://canvas.tongji.edu.cn/api/v1/courses`（学生、active、每页 50，跟随 `Link` 的 next）、`GET /api/v1/announcements`（`context_codes[]`、`start_date`、`end_date`、`active_only=true`、每页 50，跟随 `Link`）和 `GET /api/v1/courses/:course_id/assignments`（`published=true`、`order_by=due_at`、`order=asc`、`include[]=submission`、每页 50，跟随 `Link`）。`Authorization: Bearer` 仅放入请求头；拒绝非 `https://canvas.tongji.edu.cn/api/v1/` 的下一页链接，拒绝携带 `access_token` 的链接，不自动跟随重定向。
-- 同步：公告首次向前回看 120 天，之后从上次成功时间向前重叠 48 小时；作业每次同步读取全部已发布分页；课程列表缓存 24 小时；串行请求、限制页数和总条数。全部页面校验通过后在 Room 事务中写入。公告保留本地已读状态和首次出现时间，重复同步更新正文但不重置已读；作业保留首次出现时间，重复同步按内容哈希更新但不重复插入。公告或作业任一步失败都不写入半成品，保留旧缓存。
+- 同步：公告首次向前回看 120 天，之后从上次成功时间向前重叠 48 小时；作业每次同步读取全部已发布分页；课程列表缓存 24 小时；串行请求、限制页数和总条数。全部页面校验通过后在 Room 事务中写入。公告保留本地已读状态和首次出现时间，重复同步更新正文但不重置已读；作业保留首次出现时间，重复同步按内容哈希更新但不重复插入。无截止时间的作业可在详情中手动标记完成或撤销，标记按账户与作业保存，跟随缓存保留。若新增截止时间或 Canvas 确认提交、免交，清除手动标记。公告或作业任一步失败都不写入半成品，保留旧缓存。
 - 失败与限流：401 暂停并提示「需要重新验证」（官方个人访问令牌没有刷新/续期接口，只能由用户重新生成令牌后手动验证）；403 权限不足；429 读取 `Retry-After`；网络/5xx 指数退避并加随机抖动；格式异常、重复游标、未知下一页、缺少分页等情况保留旧缓存，不推进成功游标。
-- 本地数据：`notices.db`（Room v2，含 v1→v2 迁移）保存公告、作业、Canvas 课程缓存、同步状态/错误类别/冷却时间；正文只存经过 HTML 清理的纯文本，原文链接只允许 `canvas.tongji.edu.cn/courses/...`。作业仅保存名称、说明、所属课程、`due_at`/`lock_at`/`unlock_at`、分值、提交类型、是否计入总评、提交时间/状态/免交标记；虽然请求 `include[]=submission`，但不保存分数、等级、评语、答案或提交正文。当前手动同步，不申请系统通知权限，不创建后台任务。
+- 本地数据：`notices.db`（Room v3，含 v1→v2→v3 迁移）保存公告、作业、Canvas 课程缓存、同步状态/错误类别/冷却时间；正文只存经过 HTML 清理的纯文本，原文链接只允许 `canvas.tongji.edu.cn/courses/...`。作业仅保存名称、说明、所属课程、`due_at`/`lock_at`/`unlock_at`、分值、提交类型、是否计入总评、提交时间/状态/免交标记；虽然请求 `include[]=submission`，但不保存分数、等级、评语、答案或提交正文。当前手动同步，不申请系统通知权限，不创建后台任务。
 - 已实测：2026-12-22 使用用户个人令牌只读请求，学生 active 课程 11 门；本学期公告 20 条；2026-12-23 再次只读请求，作业 28 项（25 项有 `due_at`、3 项未设截止时间、5 项在请求时刻之后截止）。`due_at` 为 UTC ISO 8601，界面按 `Asia/Shanghai` 显示。原始响应只存临时目录用于烟测，随后删除。
 - Android 模拟器实测（2026-12-23，API 37，1080×2424）：Room v1→v2 升级保留原有 20 条公告与 19 条未读及加密令牌；令牌失效时进入“需要重新输入访问令牌”且保留旧缓存；重新生成令牌并更换后同步得到 11 门课程、20 条公告、28 项作业（5 项即将截止），作业详情、开放/锁定时间、提交状态、说明、原文入口正常；第二次同步公告 0 条、作业 28 项且新增 0；数据库为 v2，`assignments` 表 28 行（25 行有截止时间），不含分数/等级列。应用私有 `no_backup/canvas_credential.v1` 为 158 字节密文，不含明文令牌或 `Bearer`；logcat 未出现令牌或 `Bearer`。
-- 尚未实现：公开教务公告适配器、学习通/知到/Canvas 官方 App 的系统通知监听、WorkManager 定期刷新、系统推送提醒、OAuth 刷新流程、其他账户切换 UI。当前只支持手动同步和本地查看；作业截止时间以应用内分组和相对倒计时呈现，不会在后台主动通知。更换/重新生成令牌会建立新本地分区，旧公告已读状态会重置。
+- 尚未实现：公开教务公告适配器、学习通/知到/Canvas 官方 App 的系统通知监听、WorkManager 定期刷新、系统推送提醒、OAuth 刷新流程、其他账户切换 UI。当前只支持手动同步和本地查看；作业在「未完成」中按截止时间排序，显示剩余时间，不会在后台主动通知。更换/重新生成令牌会建立新本地分区，旧公告已读状态会重置。
 
 ## 接入决策
 
@@ -38,6 +38,12 @@
 - 通过官方 OAuth 在系统浏览器由用户授权。只调用获取本人课程和公告所需的接口。若校方支持原生公共客户端与 PKCE，则使用该流程。若需要客户端密钥，只能使用经批准的服务端方案，APK 中不放密钥。没有获准授权时，使用官方 App 推送，必要时让用户直接在 Canvas 开启官方邮件渠道。[Canvas OAuth](https://developerdocs.instructure.com/services/canvas/oauth2/file.oauth) · [通知偏好](https://developerdocs.instructure.com/services/canvas/resources/notification_preferences)
 - 先获取在修课程列表，再按课程上下文批量请求 GET /api/v1/announcements。按官方说明附课程和日期范围。只在开始学期、手动刷新或缓存超过 24 小时时刷新课程列表。公告从上次成功时间往前重叠 48 小时，按课程上下文和公告 ID 去重。分页串行，跟随官方 Link 的 next，检查仍为可信同济 Canvas 主机后才携带令牌。旧公告改动可用用户手动刷新最近 7 天补齐。[公告接口](https://developerdocs.instructure.com/services/canvas/resources/announcements) · [分页](https://developerdocs.instructure.com/services/canvas/basics/file.pagination) · [限流](https://developerdocs.instructure.com/services/canvas/basics/file.throttling)
 - 访问令牌和刷新令牌按账户及来源隔离。持久令牌用 Android Keystore 密钥加密，文件排除系统备份。401 时每个账户只做一次官方刷新，同步重试一次。令牌被撤销、刷新失败或学校要求重新认证时暂停该源，保留缓存并显示「需要重新授权」。令牌不得出现在日志、URL 或仓库中。
+
+### Canvas 自动续期条件
+
+个人访问令牌只用于当前单人模式。要自动续期，先向校方申请 Canvas OAuth 应用注册和所需的只读权限，确认回调地址及凭据管理方式。完成授权码交换后才会获得刷新令牌。需要客户端密钥时由受控服务端执行交换和续期，APK 中不保存密钥。
+
+按同步请求触发续期。用上次授权响应的有效期判断是否需要刷新，多个并发请求共用一次刷新。Canvas 的 OAuth 访问令牌通常有效一小时，刷新响应不返回新刷新令牌，继续使用原有刷新令牌。授权被撤销或刷新失效时停止重试，保留缓存并提示重新授权。现有个人令牌不能直接转换为刷新令牌。[Canvas OAuth 官方说明](https://developerdocs.instructure.com/services/canvas/oauth2/file.oauth#using-refresh-tokens)
 
 ## 3. 学习通、知到及 Canvas 官方推送
 

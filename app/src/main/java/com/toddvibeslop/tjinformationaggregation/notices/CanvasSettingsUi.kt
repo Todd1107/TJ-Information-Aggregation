@@ -2,7 +2,6 @@ package com.toddvibeslop.tjinformationaggregation.notices
 
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -10,17 +9,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -38,14 +33,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.toddvibeslop.tjinformationaggregation.SecondaryScreen
 import com.toddvibeslop.tjinformationaggregation.ChipAction
 import com.toddvibeslop.tjinformationaggregation.HyperChip
 import com.toddvibeslop.tjinformationaggregation.fonts
 import com.toddvibeslop.tjinformationaggregation.press
 import com.toddvibeslop.tjinformationaggregation.scheme
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 
 private const val CANVAS_TOKEN_SETTINGS_URL = "https://canvas.tongji.edu.cn/profile/settings"
 private val tokenPattern = Regex("""[A-Za-z0-9_~.\-]{40,128}""")
@@ -101,16 +95,7 @@ internal fun CanvasSettingsPage(
             editor.acceptClipboard(readClipboardToken(context))
         }
     }
-    BackHandler(onBack = onClose)
-
-    Column(
-        Modifier.fillMaxSize().background(scheme.background).statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        HyperChip("返回", icon = MiuixIcons.ChevronBackward, click = onClose)
-        Text("Canvas 访问令牌", color = scheme.onSurface, style = fonts.title1, fontWeight = FontWeight.Medium)
+    SecondaryScreen("Canvas 访问令牌", onClose) {
         Row(
             Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(20.dp))
                 .padding(horizontal = 16.dp, vertical = 14.dp),

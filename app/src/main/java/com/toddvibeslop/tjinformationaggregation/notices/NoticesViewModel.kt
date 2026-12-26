@@ -119,6 +119,13 @@ class NoticesViewModel(
         }
     }
 
+    fun setAssignmentCompletion(assignment: AssignmentEntity, completed: Boolean) {
+        viewModelScope.launch {
+            val saved = runCatching { repository.setAssignmentCompletion(assignment, completed) }.getOrDefault(false)
+            if (!saved) message.value = "作业状态已变化或保存失败，请重新打开作业"
+        }
+    }
+
     fun markAllRead() {
         viewModelScope.launch {
             runCatching { repository.markAllRead() }

@@ -12,6 +12,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.*
@@ -112,21 +114,40 @@ fun Frost(
     glass: Color = scheme.surfaceVariant,
     opacity: Float = .70f,
     blurRadius: Dp = 24.dp,
-    sampleBackdrop: () -> Boolean = { true },
+    localOrigin: Boolean = false,
 ) {
-    val sample by rememberUpdatedState(sampleBackdrop)
-    val live by remember { derivedStateOf { sample() } }
     var origin by remember { mutableStateOf(Offset.Zero) }
     val tint = glass.copy(opacity)
-    Box(modifier.onGloballyPositioned { origin = it.positionInRoot() }) {
-        if (live && android.os.Build.VERSION.SDK_INT >= 31) {
-            Canvas(Modifier.matchParentSize().blur(blurRadius)) {
-                drawContext.canvas.save()
-                drawContext.canvas.translate(-origin.x, -origin.y)
-                drawLayer(layer)
-                drawContext.canvas.restore()
-            }
+    val background = scheme.background
+    val sampling = if (localOrigin) modifier else modifier.onGloballyPositioned { origin = it.positionInRoot() }
+    Box(sampling.clipToBounds()) {
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            val sample = rememberGraphicsLayer()
+            Canvas(Modifier.matchParentSize().drawWithCache {
+                // Blur a smaller surface. This avoids a full-resolution GPU pass on every scroll frame.
+                val factor = .33f
+                val radius = blurRadius.toPx() * factor
+                val margin = (radius * 2f).toInt()
+                val sampleSize = IntSize(
+                    (size.width * factor).toInt() + 2 * margin + 1,
+                    (size.height * factor).toInt() + 2 * margin + 1,
+                )
+                sample.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+                onDrawBehind {
+                    // Include pixels outside the panel so the blur has no hard edge at its border.
+                    sample.record(size = sampleSize) {
+                        // The pager is transparent between cards. Flatten it before blurring.
+                        drawRect(background)
+                        translate(margin - origin.x * factor, margin - origin.y * factor) {
+                            scale(factor, Offset.Zero) { drawLayer(layer) }
+                        }
+                    }
+                    scale(1f / factor, Offset.Zero) {
+                        translate(-margin.toFloat(), -margin.toFloat()) { drawLayer(sample) }
+                    }
+                }
+            }) {}
         }
-        Box(Modifier.matchParentSize().background(if (live) tint else glass))
+        Box(Modifier.matchParentSize().background(if (android.os.Build.VERSION.SDK_INT >= 31) tint else glass))
     }
 }

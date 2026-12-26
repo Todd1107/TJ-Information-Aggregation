@@ -267,6 +267,22 @@ class AssignmentTest {
         assertEquals("same", merged.contentHash)
         assertEquals(111L, merged.firstSeenAtEpochMs)
         assertEquals(500L, merged.fetchedAtEpochMs)
+
+        val marked = old.copy(dueAtEpochMs = null, locallyCompleted = true)
+        val undated = incoming.copy(dueAtEpochMs = null)
+        val refreshed = AssignmentMerge.merge("account", listOf(undated), listOf(marked), 600L).assignments.single()
+        assertTrue(refreshed.locallyCompleted)
+        assertTrue(assignmentCompleted(refreshed))
+        assertTrue(refreshed.canMarkComplete())
+        assertFalse(assignmentCompleted(refreshed.copy(locallyCompleted = false)))
+        val dated = AssignmentMerge.merge("account", listOf(incoming), listOf(marked), 600L).assignments.single()
+        assertFalse(dated.locallyCompleted)
+        assertFalse(dated.canMarkComplete())
+        val submitted = undated.copy(submissionState = "submitted")
+        val confirmed = AssignmentMerge.merge("account", listOf(submitted), listOf(marked), 600L).assignments.single()
+        assertFalse(confirmed.locallyCompleted)
+        assertFalse(confirmed.canMarkComplete())
+        assertTrue(assignmentCompleted(confirmed))
     }
 
     @Test fun deadlineLabelRoundsAtExactHourAndDayBoundaries() {

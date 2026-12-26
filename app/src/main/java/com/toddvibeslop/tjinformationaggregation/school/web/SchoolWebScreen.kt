@@ -272,7 +272,8 @@ fun SchoolWebScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(scheme.background).safeDrawingPadding()) {
+    Column(Modifier.fillMaxSize().background(scheme.background).statusBarsPadding()
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).imePadding()) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -323,7 +324,8 @@ fun SchoolWebScreen(
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
+            AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize()
+                .then(if (purpose.kind == null) Modifier.navigationBarsPadding() else Modifier))
         }
         val importKind = purpose.kind
         if (importKind != null) {
@@ -331,7 +333,7 @@ fun SchoolWebScreen(
                 importState is ImportState.Submitting ||
                 importState is ImportState.Preview
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.Center,
             ) {
                 val canImport = ready && !busy

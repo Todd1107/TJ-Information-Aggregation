@@ -35,6 +35,7 @@ interface NoticesRepository {
     suspend fun removeCredential()
     suspend fun markRead(remoteId: String, read: Boolean)
     suspend fun markAllRead()
+    suspend fun setAssignmentCompletion(assignment: AssignmentEntity, completed: Boolean): Boolean
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -150,6 +151,14 @@ class CanvasNoticesRepository(
         val key = _accountKey.value ?: return
         dao.markAllRead(CANVAS_SOURCE_ID, key, now())
     }
+
+    override suspend fun setAssignmentCompletion(assignment: AssignmentEntity, completed: Boolean): Boolean =
+        mutex.withLock {
+            if (assignment.accountKey != _accountKey.value || assignment.sourceId != CANVAS_SOURCE_ID) {
+                return@withLock false
+            }
+            dao.setAssignmentCompletion(CANVAS_SOURCE_ID, assignment.accountKey, assignment.remoteId, completed) == 1
+        }
 
     private suspend fun performSync(
         accountKey: String,

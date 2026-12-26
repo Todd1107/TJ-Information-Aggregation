@@ -61,6 +61,13 @@ class NoticesViewModelTest {
             readCalls += remoteId to read
         }
 
+        override suspend fun setAssignmentCompletion(assignment: AssignmentEntity, completed: Boolean): Boolean {
+            assignments.value = assignments.value.map {
+                if (it == assignment) it.copy(locallyCompleted = completed) else it
+            }
+            return true
+        }
+
         override suspend fun markAllRead() {
             markAllReadCalls += 1
         }
@@ -145,6 +152,8 @@ class NoticesViewModelTest {
             override suspend fun markRead(remoteId: String, read: Boolean) {}
 
             override suspend fun markAllRead() {}
+
+            override suspend fun setAssignmentCompletion(assignment: AssignmentEntity, completed: Boolean) = false
         }
         val vm = NoticesViewModel(repo)
         vm.ensureInitialized()
@@ -179,6 +188,8 @@ class NoticesViewModelTest {
             override suspend fun markRead(remoteId: String, read: Boolean) {}
 
             override suspend fun markAllRead() {}
+
+            override suspend fun setAssignmentCompletion(assignment: AssignmentEntity, completed: Boolean) = false
         }
         val vm = NoticesViewModel(repo)
         vm.connect("token")

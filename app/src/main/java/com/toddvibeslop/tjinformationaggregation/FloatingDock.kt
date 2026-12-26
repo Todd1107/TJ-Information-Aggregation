@@ -36,13 +36,16 @@ internal fun dockPosition(fraction: Float): Float =
 
 @Composable
 fun Modifier.floatingSurface(): Modifier {
-    val shadow = if (isSystemInDarkTheme()) scheme.onSurface.copy(.065f) else scheme.windowDimming.copy(.115f)
-    return dropShadow(CircleShape, Shadow(24.dp, shadow, (-2).dp, DpOffset(0.dp, 4.dp)))
+    val dark = isSystemInDarkTheme()
+    val shadow = Color.Black.copy(alpha = if (dark) .42f else .16f)
+    val edgeShadow = Color.Black.copy(alpha = if (dark) .30f else .09f)
+    return dropShadow(CircleShape, Shadow(22.dp, shadow, (-1).dp, DpOffset(0.dp, 6.dp)))
+        .dropShadow(CircleShape, Shadow(5.dp, edgeShadow, 0.dp, DpOffset(0.dp, 2.dp)))
         .clip(CircleShape).edge()
 }
 
 @Composable
-internal fun CampusDock(layer: GraphicsLayer, pager: PagerState, weeks: PagerState) {
+internal fun CampusDock(layer: GraphicsLayer, pager: PagerState, ready: Boolean) {
     val scope = rememberCoroutineScope()
     var navigation by remember { mutableStateOf<Job?>(null) }
     var pressed by remember { mutableStateOf(false) }
@@ -130,7 +133,8 @@ internal fun CampusDock(layer: GraphicsLayer, pager: PagerState, weeks: PagerSta
                         }
                     }
                 }) {
-                Frost(layer, Modifier.matchParentSize(), sampleBackdrop = { !pager.isScrollInProgress && !weeks.isScrollInProgress })
+                if (ready) Frost(layer, Modifier.matchParentSize())
+                else Box(Modifier.matchParentSize().background(scheme.surfaceVariant.copy(alpha = .70f)))
                 val shade = scheme.onSurface
                 // One shared highlight. It compresses under the finger and follows the pager on page swipes.
                 Box(Modifier.matchParentSize()) {

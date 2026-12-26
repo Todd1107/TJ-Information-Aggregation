@@ -70,10 +70,10 @@ class SchoolViewModel(
     val exams: StateFlow<ExamSnapshot?> = scheduleSnapshots.map { it?.exams }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val canUndoTimetable: StateFlow<Boolean> = repository.canUndoTimetable.stateIn(
-        viewModelScope, SharingStarted.Eagerly, false,
+        viewModelScope, SharingStarted.WhileSubscribed(5_000), false,
     )
     val canUndoExams: StateFlow<Boolean> = repository.canUndoExams.stateIn(
-        viewModelScope, SharingStarted.Eagerly, false,
+        viewModelScope, SharingStarted.WhileSubscribed(5_000), false,
     )
 
     private val _importState = MutableStateFlow<ImportState>(ImportState.Idle)

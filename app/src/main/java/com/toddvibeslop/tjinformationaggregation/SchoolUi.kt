@@ -25,7 +25,6 @@ import com.toddvibeslop.tjinformationaggregation.school.model.ExamSnapshot
 import com.toddvibeslop.tjinformationaggregation.school.model.TimetableSnapshot
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 
 @Composable
 internal fun ProfilePage(compact: Boolean, onOpenSchool: () -> Unit) {
@@ -52,23 +51,9 @@ internal fun SchoolManagementPage(
     onOpenCanvasSettings: () -> Unit,
     onSwitchAccount: () -> Unit,
 ) {
-    BackHandler(onBack = onClose)
     var accountExpanded by rememberSaveable { mutableStateOf(false) }
     var confirmSwitch by rememberSaveable { mutableStateOf(false) }
-    Column(
-        Modifier.fillMaxSize().background(scheme.background).statusBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        HyperChip("返回", icon = MiuixIcons.ChevronBackward, click = onClose)
-        Text(
-            "学校信息管理",
-            color = scheme.onSurface,
-            style = fonts.title1,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.padding(bottom = 4.dp),
-        )
+    SecondaryScreen("学校信息管理", onClose) {
         SettingsSection("教务系统") {
             ActionCard(
                 title = "登录同济大学教务系统",
@@ -182,7 +167,7 @@ internal fun ImportPreviewOverlay(
 ) {
     BackHandler(onBack = onCancel)
     Box(
-        Modifier.fillMaxSize().background(scheme.background).statusBarsPadding()
+        Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().navigationBarsPadding()
             .clickable(interactionSource = null, indication = null, onClick = {}),
         contentAlignment = Alignment.Center,
     ) {

@@ -35,6 +35,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
@@ -122,26 +125,19 @@ internal fun Schedule(
 ) {
     var selectedDay by rememberSaveable { mutableIntStateOf(today.dayOfWeek.value) }
     val daily = courseView == CourseView.Day
-    val entriesByWeek = remember(display.entries) {
-        buildMap<Int, MutableList<ScheduleEntry>> {
-            for (entry in display.entries) for (week in entry.weeks) {
-                getOrPut(week) { mutableListOf() }.add(entry)
-            }
-        }.mapValues { (_, entries) -> entries.groupBy { it.day } }
-    }
     HorizontalPager(
         weeks,
-        Modifier.fillMaxSize().systemBarsPadding().padding(top = 56.dp),
+        Modifier.fillMaxSize().statusBarsPadding().padding(top = 56.dp),
         flingBehavior = PagerDefaults.flingBehavior(weeks, snapAnimationSpec = Motion.paging),
     ) { index ->
         val week = index + 1
         val monday = display.firstMonday.plusWeeks((week - 1).toLong())
-        val dayEntries = entriesByWeek[week].orEmpty()
+        val dayEntries = display.entriesByWeek[week].orEmpty()
         val examWeek = week in display.examWeeks
         val weekExams = display.examsByWeek[week].orEmpty()
         val scroll = rememberScrollState()
         if (examWeek) {
-            Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, bottom = 76.dp)) {
+            Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 76.dp)) {
                 ExamAgenda(weekExams)
             }
             return@HorizontalPager
@@ -180,7 +176,7 @@ internal fun Schedule(
             }
             if (daily) {
                 val date = monday.plusDays((selectedDay - 1).toLong())
-                Column(Modifier.fillMaxSize().verticalScroll(scroll)
+                Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding()
                     .padding(start = 10.dp, end = 10.dp, bottom = 76.dp)) {
                     if (weekExams.isNotEmpty()) ExamAgenda(weekExams)
                     DayAgenda(date, dayEntries[selectedDay].orEmpty(), week, choose)
@@ -189,12 +185,12 @@ internal fun Schedule(
             }
             BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
                 val unit = maxOf(
-                    (maxHeight - 68.dp) / display.periods.size,
+                    (maxHeight - 68.dp - WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()) / display.periods.size,
                     46.dp * LocalDensity.current.fontScale.coerceAtLeast(1f),
                 )
                 val grid = unit * display.periods.size
                 val dayWidth = (maxWidth - 34.dp) / 7
-                Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = 68.dp)) {
+                Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(bottom = 68.dp)) {
                     if (weekExams.isNotEmpty()) ExamAgenda(weekExams)
                     Box(Modifier.fillMaxWidth()) {
                         val rowInk = scheme.onSurface
@@ -213,21 +209,28 @@ internal fun Schedule(
                                 )
                             }
                         }
-                        Column(Modifier.width(34.dp)) {
-                            display.periods.forEachIndexed { i, time ->
-                                Column(Modifier.fillMaxWidth().height(unit),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center) {
-                                        Text(
-                                            (i + 1).toString(),
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 12.sp,
-                                            lineHeight = 15.sp,
-                                            color = scheme.onSurface,
-                                        )
-                                        Text(time.first, fontSize = 9.sp, lineHeight = 11.sp, color = scheme.onSurfaceVariantSummary)
-                                        Text(time.second, fontSize = 9.sp, lineHeight = 11.sp, color = scheme.onSurfaceVariantSummary)
+                        val periodColor = scheme.onSurface
+                        val timeColor = scheme.onSurfaceVariantSummary
+                        val labels = remember(display.periods, periodColor, timeColor) {
+                            display.periods.mapIndexed { index, time ->
+                                buildAnnotatedString {
+                                    withStyle(SpanStyle(color = periodColor, fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold)) {
+                                        append((index + 1).toString())
+                                    }
+                                    withStyle(SpanStyle(color = timeColor, fontSize = 9.sp)) {
+                                        append("\n")
+                                        append(time.first)
+                                        append("\n")
+                                        append(time.second)
+                                    }
                                 }
+                            }
+                        }
+                        Column(Modifier.width(34.dp)) {
+                            labels.forEach { label ->
+                                Text(label, Modifier.fillMaxWidth().height(unit).wrapContentHeight(),
+                                    fontSize = 9.sp, lineHeight = 12.sp, textAlign = TextAlign.Center)
                             }
                         }
                         Row(Modifier.fillMaxWidth().padding(start = 34.dp)) {
@@ -347,7 +350,7 @@ internal fun LessonSheet(
         onDismissFinished = finished,
     ) {
         Column(
-            Modifier.fillMaxWidth().navigationBarsPadding().verticalScroll(rememberScrollState())
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()
                 .padding(bottom = 16.dp),
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -542,7 +545,7 @@ internal fun overviewBlocks(entries: List<ScheduleEntry>): List<OverviewBlock> {
 internal fun ScheduleOverview(display: ScheduleDisplay, choose: (ScheduleOccurrence) -> Unit) {
     val blocks = remember(display.entries) { overviewBlocks(display.entries) }
     val dark = isSystemInDarkTheme()
-    Column(Modifier.fillMaxSize().systemBarsPadding().padding(top = 56.dp, start = 6.dp, end = 6.dp)) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().padding(top = 56.dp, start = 6.dp, end = 6.dp)) {
         Row(Modifier.fillMaxWidth().height(38.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("节次", Modifier.width(34.dp), fontSize = 10.sp,
                 color = scheme.onSurfaceVariantSummary, textAlign = TextAlign.Center)
@@ -558,7 +561,7 @@ internal fun ScheduleOverview(display: ScheduleDisplay, choose: (ScheduleOccurre
             return
         }
         Layout(
-            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 80.dp),
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 80.dp),
             content = {
                 display.periods.forEachIndexed { i, time ->
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {

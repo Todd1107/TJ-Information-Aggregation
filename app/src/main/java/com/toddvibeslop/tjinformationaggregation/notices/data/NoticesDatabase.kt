@@ -1,6 +1,7 @@
 package com.toddvibeslop.tjinformationaggregation.notices.data
 
 import android.content.Context
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -64,7 +65,19 @@ data class AssignmentEntity(
     val contentHash: String,
     val firstSeenAtEpochMs: Long,
     val fetchedAtEpochMs: Long,
-)
+    @ColumnInfo(defaultValue = "0") val locallyCompleted: Boolean = false,
+) {
+    private fun hasTerminalState() = submissionState in setOf("submitted", "graded", "pending_review")
+
+    fun completedByCanvas(nowEpochMs: Long): Boolean {
+        if (excused == true || submittedAtEpochMs != null) return true
+        // Future quizzes can report a terminal state before a submission actually exists.
+        return hasTerminalState() && (dueAtEpochMs == null || dueAtEpochMs < nowEpochMs)
+    }
+
+    fun canMarkComplete(): Boolean =
+        dueAtEpochMs == null && submittedAtEpochMs == null && excused != true && !hasTerminalState()
+}
 
 @Entity(
     tableName = "canvas_courses",
@@ -161,6 +174,16 @@ interface NoticeDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAssignments(assignments: List<AssignmentEntity>)
 
+    @Query(
+        """UPDATE assignments SET locallyCompleted = :completed
+           WHERE sourceId = :sourceId AND accountKey = :accountKey AND remoteId = :remoteId
+             AND dueAtEpochMs IS NULL AND submittedAtEpochMs IS NULL AND COALESCE(excused, 0) = 0
+             AND COALESCE(submissionState, '') NOT IN ('submitted', 'graded', 'pending_review')""",
+    )
+    suspend fun setAssignmentCompletion(
+        sourceId: String, accountKey: String, remoteId: String, completed: Boolean,
+    ): Int
+
     @Query("DELETE FROM assignments WHERE sourceId = :sourceId AND accountKey = :accountKey")
     suspend fun deleteAssignments(sourceId: String, accountKey: String): Int
 
@@ -204,7 +227,7 @@ interface NoticeDao {
 
 @Database(
     entities = [NoticeEntity::class, AssignmentEntity::class, CanvasCourseEntity::class, NoticeSyncEntity::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class NoticesDatabase : RoomDatabase() {
@@ -241,6 +264,12 @@ abstract class NoticesDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE assignments ADD COLUMN locallyCompleted INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile
         private var instance: NoticesDatabase? = null
 
@@ -250,7 +279,7 @@ abstract class NoticesDatabase : RoomDatabase() {
                     context.applicationContext,
                     NoticesDatabase::class.java,
                     "notices.db",
-                ).addMigrations(MIGRATION_1_2).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
             }
     }
 }

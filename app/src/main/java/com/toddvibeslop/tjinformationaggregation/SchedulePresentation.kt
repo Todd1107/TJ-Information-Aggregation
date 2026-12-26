@@ -40,7 +40,13 @@ internal data class ScheduleDisplay(
     val entries: List<ScheduleEntry>,
     val examWeeks: IntRange = IntRange.EMPTY,
     val examsByWeek: Map<Int, List<Exam>> = emptyMap(),
-)
+) {
+    val entriesByWeek = buildMap<Int, MutableList<ScheduleEntry>> {
+        for (entry in this@ScheduleDisplay.entries) for (week in entry.weeks) {
+            getOrPut(week) { mutableListOf() }.add(entry)
+        }
+    }.mapValues { (_, entries) -> entries.groupBy { it.day } }
+}
 
 internal fun realScheduleDisplay(snapshot: TimetableSnapshot, today: LocalDate, exams: ExamSnapshot? = null): ScheduleDisplay {
     val term = snapshot.term

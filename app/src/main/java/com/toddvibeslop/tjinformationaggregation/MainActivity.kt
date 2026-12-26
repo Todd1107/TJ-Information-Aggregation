@@ -8,8 +8,13 @@ import android.os.Bundle
 import android.view.WindowManager
 import android.webkit.CookieManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.ReportDrawnWhen
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.Deferred
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.SystemBarStyle
 import androidx.compose.animation.*
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -24,7 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -80,6 +84,9 @@ import top.yukonga.miuix.kmp.theme.lightColorScheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val schoolFactory = lifecycleScope.async(Dispatchers.IO) {
+            SchoolViewModel.factory(applicationContext)
+        }
         val appLabel = getString(R.string.app_name)
         if (Build.VERSION.SDK_INT >= 33) {
             setTaskDescription(
@@ -92,23 +99,28 @@ class MainActivity : ComponentActivity() {
             @Suppress("DEPRECATION")
             setTaskDescription(ActivityManager.TaskDescription(appLabel, null as Bitmap?, 0))
         }
-        enableEdgeToEdge()
-        setContent { CampusApp() }
+        val transparent = android.graphics.Color.TRANSPARENT
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.auto(transparent, transparent),
+            navigationBarStyle = SystemBarStyle.auto(transparent, transparent),
+        )
+        window.isNavigationBarContrastEnforced = false
+        setContent { CampusApp(schoolFactory) }
     }
 }
 
-internal enum class Section(val title: String, val icon: ImageVector, val headline: String, val hint: String = "") {
-    Schedule("课表", Icons.Filled.CalendarMonth, "还没有课表", "点右上角导入课程"),
-    Notices("通知", Icons.Filled.Notifications, "暂无通知", "连接 Canvas 后可手动同步课程公告"),
-    More("其他", Icons.Filled.GridView, "暂无其他功能"),
-    Profile("我的", Icons.Filled.Person, "学校网页导入"),
+internal enum class Section(val title: String, val icon: () -> ImageVector, val headline: String, val hint: String = "") {
+    Schedule("课表", { Icons.Filled.CalendarMonth }, "还没有课表", "点右上角导入课程"),
+    Notices("通知", { Icons.Filled.Notifications }, "暂无通知", "连接 Canvas 后可手动同步课程公告"),
+    More("其他", { Icons.Filled.GridView }, "暂无其他功能"),
+    Profile("我的", { Icons.Filled.Person }, "学校网页导入"),
 }
 
 @Composable
-private fun CampusApp() {
+private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>) {
     val context = LocalContext.current
-    val viewModelFactory by produceState<ViewModelProvider.Factory?>(null, context.applicationContext) {
-        value = withContext(Dispatchers.IO) { SchoolViewModel.factory(context.applicationContext) }
+    val viewModelFactory by produceState<ViewModelProvider.Factory?>(null, schoolFactory) {
+        value = schoolFactory.await()
     }
     val factory = viewModelFactory
     if (factory == null) {
@@ -117,17 +129,17 @@ private fun CampusApp() {
         return
     }
     val viewModel: SchoolViewModel = viewModel(factory = factory)
-    val noticesFactory = remember(context.applicationContext) {
-        NoticesViewModel.factory(context.applicationContext)
-    }
-    val noticesViewModel: NoticesViewModel = viewModel(factory = noticesFactory)
-    val noticesState by noticesViewModel.state.collectAsState()
+    var noticesRequested by rememberSaveable { mutableStateOf(false) }
+    val noticesViewModel = if (noticesRequested) {
+        val noticesFactory = remember(context.applicationContext) { NoticesViewModel.factory(context.applicationContext) }
+        viewModel<NoticesViewModel>(factory = noticesFactory)
+    } else null
+    val noticesState = noticesViewModel?.state?.collectAsState()?.value ?: NoticesUiState()
+    LaunchedEffect(noticesViewModel) { noticesViewModel?.ensureInitialized() }
     val snapshots by viewModel.scheduleSnapshots.collectAsState()
     val timetable = snapshots?.timetable
     val exams = snapshots?.exams
     val importState by viewModel.importState.collectAsState()
-    val canUndoTimetable by viewModel.canUndoTimetable.collectAsState()
-    val canUndoExams by viewModel.canUndoExams.collectAsState()
     val colors = if (isSystemInDarkTheme()) darkColorScheme(
         surfaceVariant = Color(0xFF323235),
         background = Color.Black,
@@ -150,7 +162,6 @@ private fun CampusApp() {
         val view = LocalView.current
         LaunchedEffect(view, darkTheme) {
             val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
-            if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
             WindowCompat.getInsetsController(window, view).apply {
                 isAppearanceLightNavigationBars = !darkTheme
                 isAppearanceLightStatusBars = !darkTheme
@@ -183,6 +194,7 @@ private fun CampusApp() {
             }
         }
         val display = (schedule as? ScheduleStartup.Ready)?.display
+        ReportDrawnWhen { schedule is ScheduleStartup.Ready }
         var webTask by remember { mutableStateOf<WebPurpose?>(null) }
         val captureBackdrop = !(schoolOpen || canvasSettingsOpen || settingsOpen ||
             selectedNoticeId != null || selectedAssignmentId != null || webTask != null ||
@@ -197,23 +209,25 @@ private fun CampusApp() {
                 onOpenSchool = { schoolOpen = true },
                 onOpenSettings = { settingsOpen = true },
                 noticesState = noticesState,
-                onSyncNotices = noticesViewModel::syncNow,
-                onMarkAllRead = noticesViewModel::markAllRead,
+                onSyncNotices = { noticesViewModel?.syncNow() },
+                onMarkAllRead = { noticesViewModel?.markAllRead() },
                 onOpenNotice = { remoteId ->
                     selectedNoticeId = remoteId
-                    noticesViewModel.markRead(remoteId, true)
+                    noticesViewModel?.markRead(remoteId, true)
                 },
                 onOpenAssignment = { remoteId -> selectedAssignmentId = remoteId },
                 onOpenCanvasSettings = {
-                    noticesViewModel.ensureInitialized()
+                    noticesRequested = true
                     schoolOpen = false
                     canvasSettingsOpen = true
                 },
-                onInitializeNotices = noticesViewModel::ensureInitialized,
+                onInitializeNotices = { noticesRequested = true },
                 captureBackdrop = captureBackdrop,
-                onDismissNoticeMessage = noticesViewModel::dismissMessage,
+                onDismissNoticeMessage = { noticesViewModel?.dismissMessage() },
             )
             SecondaryPage(visible = schoolOpen) {
+                val canUndoTimetable by viewModel.canUndoTimetable.collectAsState()
+                val canUndoExams by viewModel.canUndoExams.collectAsState()
                 SchoolManagementPage(
                     onClose = { schoolOpen = false },
                     timetable = timetable,
@@ -226,7 +240,7 @@ private fun CampusApp() {
                     onUndoTimetable = { viewModel.undo(com.toddvibeslop.tjinformationaggregation.school.model.ImportKind.TIMETABLE) },
                     onUndoExams = { viewModel.undo(com.toddvibeslop.tjinformationaggregation.school.model.ImportKind.EXAM) },
                     onOpenCanvasSettings = {
-                        noticesViewModel.ensureInitialized()
+                        noticesRequested = true
                         canvasSettingsOpen = true
                     },
                     onSwitchAccount = {
@@ -239,10 +253,10 @@ private fun CampusApp() {
             SecondaryPage(visible = canvasSettingsOpen) {
                 CanvasSettingsPage(
                     state = noticesState,
-                    onConnect = noticesViewModel::connect,
-                    onSync = noticesViewModel::syncNow,
-                    onRemoveCredential = noticesViewModel::removeCredential,
-                    onDismissMessage = noticesViewModel::dismissMessage,
+                    onConnect = { noticesViewModel?.connect(it) },
+                    onSync = { noticesViewModel?.syncNow() },
+                    onRemoveCredential = { noticesViewModel?.removeCredential() },
+                    onDismissMessage = { noticesViewModel?.dismissMessage() },
                     onClose = { canvasSettingsOpen = false },
                 )
             }
@@ -252,24 +266,19 @@ private fun CampusApp() {
                     hasCalendar = true
                 }, onClose = { settingsOpen = false })
             }
-            if (selectedNotice != null) {
-                SecondaryPage(visible = true) {
-                    NoticeDetailPage(
-                        notice = selectedNotice,
-                        onClose = { selectedNoticeId = null },
-                        onToggleRead = {
-                            noticesViewModel.markRead(selectedNotice.remoteId, !selectedNotice.isRead)
-                        },
-                    )
-                }
+            SecondaryDestination(selectedNotice, "公告详情") { notice ->
+                NoticeDetailPage(
+                    notice = notice,
+                    onClose = { selectedNoticeId = null },
+                    onToggleRead = { noticesViewModel?.markRead(notice.remoteId, !notice.isRead) },
+                )
             }
-            if (selectedAssignment != null) {
-                SecondaryPage(visible = true) {
-                    AssignmentDetailPage(
-                        assignment = selectedAssignment,
-                        onClose = { selectedAssignmentId = null },
-                    )
-                }
+            SecondaryDestination(selectedAssignment, "作业详情") { assignment ->
+                AssignmentDetailPage(
+                    assignment = assignment,
+                    onSetCompleted = { noticesViewModel?.setAssignmentCompletion(assignment, it) },
+                    onClose = { selectedAssignmentId = null },
+                )
             }
             when (val state = importState) {
                 is ImportState.Preview -> ImportPreviewOverlay(
@@ -284,16 +293,8 @@ private fun CampusApp() {
                 )
                 else -> Unit
             }
-            AnimatedContent(
-                targetState = webTask,
-                transitionSpec = {
-                    val enter = if (targetState != null) secondaryEnter() else EnterTransition.None
-                    val exit = if (initialState != null) secondaryExit() else ExitTransition.None
-                    (enter togetherWith exit).using(null)
-                },
-                label = "学校网页",
-            ) { purpose ->
-                if (purpose != null) SchoolWebScreen(purpose, viewModel, onClose = { webTask = null })
+            SecondaryDestination(webTask, "学校网页") { purpose ->
+                SchoolWebScreen(purpose, viewModel, onClose = { webTask = null })
             }
         }
     }
@@ -305,10 +306,26 @@ private sealed interface ScheduleStartup {
 }
 
 private fun secondaryEnter() =
-    slideInHorizontally(Motion.settle()) { it / 4 } + fadeIn(Motion.settle())
+    slideInHorizontally(Motion.settle()) { it / 2 } + fadeIn(Motion.settle())
 
 private fun secondaryExit() =
-    slideOutHorizontally(Motion.release()) { it / 4 } + fadeOut(Motion.release())
+    slideOutHorizontally(Motion.release()) { it / 2 } + fadeOut(Motion.release())
+
+@Composable
+private fun <T : Any> SecondaryDestination(page: T?, label: String, content: @Composable (T) -> Unit) {
+    AnimatedContent(
+        targetState = page,
+        contentKey = { it != null },
+        transitionSpec = {
+            val enter = if (targetState != null) secondaryEnter() else EnterTransition.None
+            val exit = if (initialState != null) secondaryExit() else ExitTransition.None
+            (enter togetherWith exit).using(null)
+        },
+        label = label,
+    ) { item ->
+        if (item != null) content(item)
+    }
+}
 
 @Composable
 private fun SecondaryPage(visible: Boolean, content: @Composable () -> Unit) {
@@ -355,67 +372,70 @@ private fun CampusContent(
         HorizontalPager(
             pager,
             Modifier.fillMaxSize()
-                .graphicsLayer { alpha = if (captureBackdrop) 1f else 0f }
                 .then(if (captureBackdrop) Modifier else Modifier.clearAndSetSemantics {})
                 .capture(layer) {
-                    captureBackdrop && !pager.isScrollInProgress && !weeks.isScrollInProgress
+                    !loading && captureBackdrop && !pager.isScrollInProgress && !weeks.isScrollInProgress
                 },
             flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = Motion.paging),
             userScrollEnabled = menu == null && pager.settledPage != 0,
         ) { index ->
-            when (Section.entries[index]) {
-                Section.Schedule -> {
-                    if (loading) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator(size = 26.dp)
-                        }
-                    } else if (display == null || (courseView != CourseView.Overview && display.entries.isEmpty() && display.examsByWeek.isEmpty())) {
-                        Placeholder(Section.Schedule, compact = true)
-                    } else {
-                        if (courseView == CourseView.Overview) {
-                            ScheduleOverview(display) { selected = it }
+            val section = Section.entries[index]
+            Box(Modifier.fillMaxSize()) {
+                when (section) {
+                    Section.Schedule -> {
+                        if (loading) {
+                            Spacer(Modifier.fillMaxSize())
+                        } else if (display == null || (courseView != CourseView.Overview && display.entries.isEmpty() && display.examsByWeek.isEmpty())) {
+                            Placeholder(Section.Schedule, compact = true)
                         } else {
-                            Schedule(display, weeks, today, courseView) { selected = it }
+                            if (courseView == CourseView.Overview) {
+                                ScheduleOverview(display) { selected = it }
+                            } else {
+                                Schedule(display, weeks, today, courseView) { selected = it }
+                            }
                         }
                     }
+                    Section.Notices -> NoticesPage(
+                        compact = compact,
+                        state = noticesState,
+                        onSync = onSyncNotices,
+                        onMarkAllRead = onMarkAllRead,
+                        onOpenNotice = onOpenNotice,
+                        onOpenAssignment = onOpenAssignment,
+                        onOpenCanvasSettings = onOpenCanvasSettings,
+                        onInitialize = onInitializeNotices,
+                        onDismissMessage = onDismissNoticeMessage,
+                    )
+                    Section.More -> Placeholder(Section.entries[index], compact)
+                    Section.Profile -> ProfilePage(compact, onOpenSchool = onOpenSchool)
                 }
-                Section.Notices -> NoticesPage(
-                    compact = compact,
-                    state = noticesState,
-                    onSync = onSyncNotices,
-                    onMarkAllRead = onMarkAllRead,
-                    onOpenNotice = onOpenNotice,
-                    onOpenAssignment = onOpenAssignment,
-                    onOpenCanvasSettings = onOpenCanvasSettings,
-                    onInitialize = onInitializeNotices,
-                    onDismissMessage = onDismissNoticeMessage,
-                )
-                Section.More -> Placeholder(Section.entries[index], compact)
-                Section.Profile -> ProfilePage(compact, onOpenSchool = onOpenSchool)
+                if (section != Section.Notices) CampusHeader(
+                    section, compact, weeks, menu != null,
+                    homeWeek = display?.homeWeek ?: 1, badge = display?.badge.orEmpty(),
+                    examWeeks = display?.examWeeks ?: IntRange.EMPTY, showWeek = display != null,
+                    courseView = courseView, onCloseOverview = { courseView = CourseView.Week },
+                ) { kind, bounds ->
+                    if (!pager.isScrollInProgress) {
+                        anchor = bounds
+                        menu = kind
+                    }
+                }
             }
         }
-        if (captureBackdrop) {
-            CampusHeader(
-                pager, compact, weeks, menu != null,
-                homeWeek = display?.homeWeek ?: 1, badge = display?.badge.orEmpty(),
-                examWeeks = display?.examWeeks ?: IntRange.EMPTY, showWeek = display != null,
-                courseView = courseView, onCloseOverview = { courseView = CourseView.Week },
-            ) { kind, bounds ->
-                if (!pager.isScrollInProgress) {
-                    anchor = bounds
-                    menu = kind
-                }
-            }
+        AnimatedVisibility(captureBackdrop, modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(Motion.settle()), exit = fadeOut(Motion.release())) {
             Box(
-                Modifier.align(Alignment.BottomCenter).padding(
+                Modifier.padding(
                     bottom = maxOf(
                         24.dp,
                         WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
                     ),
                 ),
             ) {
-                CampusDock(layer, pager, weeks)
+                CampusDock(layer, pager, !loading)
             }
+        }
+        if (captureBackdrop) {
             menu?.let { kind ->
                 ScheduleMenu(kind, layer, anchor, closing, courseView, overviewAvailable = display != null, dismiss = { closing = true }) { action ->
                     menu = null
@@ -427,7 +447,6 @@ private fun CampusContent(
                         ScheduleMenuAction.Overview -> if (display != null) { courseView = CourseView.Overview }
                         ScheduleMenuAction.Week -> courseView = CourseView.Week
                         ScheduleMenuAction.Day -> courseView = CourseView.Day
-                        ScheduleMenuAction.ViewOptions -> Unit
                         null -> Unit
                     }
                 }
@@ -446,7 +465,7 @@ private fun CampusContent(
 private fun Placeholder(section: Section, compact: Boolean) {
     val colors = MiuixTheme.colorScheme
     Column(
-        Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())
+        Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).navigationBarsPadding()
             .padding(horizontal = 16.dp)
             .padding(top = if (compact) 56.dp else 124.dp, bottom = 80.dp),
     ) {
@@ -467,7 +486,7 @@ private fun Placeholder(section: Section, compact: Boolean) {
                         .border(1.dp, colors.onSurface.copy(alpha = .06f), paper),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(section.icon, null, Modifier.size(32.dp), tint = colors.onSurfaceVariantSummary)
+                    Icon(section.icon(), null, Modifier.size(32.dp), tint = colors.onSurfaceVariantSummary)
                 }
             }
             Spacer(Modifier.height(8.dp))

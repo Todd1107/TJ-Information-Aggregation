@@ -1,6 +1,5 @@
 package com.toddvibeslop.tjinformationaggregation.notices
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -10,19 +9,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,6 +46,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
+import com.toddvibeslop.tjinformationaggregation.SecondaryScreen
+import com.toddvibeslop.tjinformationaggregation.ScrollableScreen
 import com.toddvibeslop.tjinformationaggregation.ChipAction
 import com.toddvibeslop.tjinformationaggregation.HyperChip
 import com.toddvibeslop.tjinformationaggregation.fonts
@@ -65,7 +63,6 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 
 private val noticeTimeFormatter: DateTimeFormatter =
@@ -96,7 +93,6 @@ internal fun NoticesPage(
             if (id in collapsedSections) collapsedSections - id else collapsedSections + id,
         )
     }
-    val topPadding = if (compact) 56.dp else 124.dp
     val unreadNoticeCount = remember(state.notices) { state.notices.count { !it.isRead } }
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(state.assignments) {
@@ -113,12 +109,7 @@ internal fun NoticesPage(
             onDismissMessage()
         }
     }
-    Column(
-        Modifier.fillMaxSize().statusBarsPadding().padding(top = topPadding)
-            .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp)
-            .padding(bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    ScrollableScreen("通知", compact, bottom = 112.dp) {
         if (state.loading) {
             Box(Modifier.fillMaxWidth().padding(vertical = 72.dp), contentAlignment = Alignment.Center) {
                 InfiniteProgressIndicator(size = 26.dp)
@@ -345,12 +336,8 @@ internal fun assignmentCompleted(
     assignment: AssignmentEntity,
     nowEpochMs: Long = System.currentTimeMillis(),
 ): Boolean {
-    if (assignment.excused == true || assignment.submittedAtEpochMs != null) return true
-    if (assignment.submissionState !in setOf("submitted", "graded", "pending_review")) return false
-    // Some Canvas quiz items report a terminal workflow state before the due date
-    // while submitted_at is still null. Keep future deadlines visible for reminders.
-    val due = assignment.dueAtEpochMs
-    return due == null || due < nowEpochMs
+    return assignment.completedByCanvas(nowEpochMs) ||
+        (assignment.locallyCompleted && assignment.dueAtEpochMs == null)
 }
 
 @Composable
@@ -367,12 +354,8 @@ private fun AnnouncementList(
                 .thenBy { it.second.firstOrNull()?.courseName.orEmpty() },
         )
     }
-    if (byCourse.isEmpty()) {
-        NoticeInfoCard(
-            if (read.isEmpty()) "暂无 Canvas 公告" else "公告已全部读完",
-            if (read.isEmpty()) "点右上角同步图标读取课程公告。同步后的内容保存在本机，断网时仍可查看。"
-            else "未读公告会按学科卡片展示；已读公告已自动收纳在下方。",
-        )
+    if (notices.isEmpty()) {
+        NoticeInfoCard("暂无 Canvas 公告", "同步后的公告保存在本机，断网时仍可查看。")
     }
     byCourse.forEach { (courseId, courseNotices) ->
         val sectionId = "announcements:$courseId"
@@ -443,24 +426,19 @@ private data class AssignmentSection(
 )
 
 private fun assignmentSections(assignments: List<AssignmentEntity>, now: Long): List<AssignmentSection> {
-    val soonCutoff = now + 7L * 24L * 60L * 60L * 1000L
-    val soon = mutableListOf<AssignmentEntity>()
-    val later = mutableListOf<AssignmentEntity>()
-    val undated = mutableListOf<AssignmentEntity>()
+    val pending = mutableListOf<AssignmentEntity>()
     val history = mutableListOf<AssignmentEntity>()
     for (assignment in assignments) {
         val due = assignment.dueAtEpochMs
         when {
             assignmentCompleted(assignment, now) || (due != null && due < now) -> history += assignment
-            due == null -> undated += assignment
-            due <= soonCutoff -> soon += assignment
-            else -> later += assignment
+            else -> pending += assignment
         }
     }
     return listOf(
-        AssignmentSection("assignments:soon", "7 天内截止", soon.sortedBy { it.dueAtEpochMs }),
-        AssignmentSection("assignments:later", "以后截止", later.sortedBy { it.dueAtEpochMs }),
-        AssignmentSection("assignments:undated", "未设截止时间", undated.sortedBy { it.title }),
+        AssignmentSection("assignments:pending", "未完成", pending.sortedWith(
+            compareBy<AssignmentEntity> { it.dueAtEpochMs ?: Long.MAX_VALUE }.thenBy { it.title },
+        )),
         AssignmentSection("assignments:history", "历史作业", history.sortedWith(
             compareByDescending<AssignmentEntity> { it.dueAtEpochMs ?: Long.MIN_VALUE }.thenBy { it.title },
         ), history = true),
@@ -512,7 +490,7 @@ private fun FoldableSectionHeader(title: String, count: String, expanded: Boolea
             style = fonts.body1,
             fontWeight = FontWeight.Medium,
         )
-        Text(count, color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
+        if (count.isNotBlank()) Text(count, color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
         Icon(MiuixIcons.ChevronForward, null, Modifier.size(19.dp).rotate(rotation),
             tint = scheme.onSurfaceVariantSummary)
     }
@@ -527,7 +505,13 @@ private fun AssignmentRow(
 ) {
     val due = assignment.dueAtEpochMs
     val completed = assignmentCompleted(assignment, nowEpochMs)
-    val upcoming = !history && due != null && due >= nowEpochMs
+    val upcoming = !history && due != null
+    val dark = isSystemInDarkTheme()
+    val accent = when {
+        !upcoming || due == null -> null
+        due - nowEpochMs <= 86_400_000L -> if (dark) Color(0xFFFFB585) else Color(0xFFA24716)
+        else -> if (dark) Color(0xFF98C2FF) else Color(0xFF175CB8)
+    }
     val dotColor = if (history) {
         if (completed) Color(0xFF22A06B) else Color(0xFFD14343)
     } else null
@@ -537,7 +521,7 @@ private fun AssignmentRow(
         else -> "未设截止时间"
     }
     val meta = buildList {
-        if (history) add(if (completed) "已完成" else "超时未交")
+        if (history) add(if (assignment.locallyCompleted) "本机已完成" else if (completed) "已完成" else "超时未交")
         add(assignment.courseName)
         formatPoints(assignment.pointsPossible)?.let { add(it) }
         if (!history) assignmentSubmissionLabel(assignment)?.let { add(it) }
@@ -577,7 +561,10 @@ private fun AssignmentRow(
             )
             Text(
                 deadline,
-                color = if (upcoming) scheme.onSurface else scheme.onSurfaceVariantSummary,
+                modifier = if (accent == null) Modifier else Modifier
+                    .background(accent.copy(alpha = .10f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                color = accent ?: scheme.onSurfaceVariantSummary,
                 style = fonts.footnote1,
                 fontWeight = if (upcoming) FontWeight.Medium else FontWeight.Normal,
             )
@@ -588,18 +575,13 @@ private fun AssignmentRow(
 @Composable
 internal fun AssignmentDetailPage(
     assignment: AssignmentEntity,
+    onSetCompleted: (Boolean) -> Unit,
     onClose: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
     var openFailed by remember { mutableStateOf(false) }
     val now = remember(assignment.remoteId) { System.currentTimeMillis() }
-    BackHandler(onBack = onClose)
-    Column(
-        Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        HyperChip("返回", icon = MiuixIcons.ChevronBackward, click = onClose)
+    SecondaryScreen("作业详情", onClose, horizontal = 16.dp, compactTitle = true) {
         Text(
             assignment.title,
             color = scheme.onSurface,
@@ -618,6 +600,18 @@ internal fun AssignmentDetailPage(
             style = fonts.body1,
             fontWeight = FontWeight.Medium,
         )
+        if (assignment.canMarkComplete()) {
+            if (assignment.locallyCompleted) {
+                Text("已在本机标记完成", color = Color(0xFF22A06B), style = fonts.footnote1)
+            }
+            HyperChip(
+                label = if (assignment.locallyCompleted) "撤销完成" else "标记完成",
+                action = if (assignment.locallyCompleted) ChipAction.Neutral else ChipAction.Primary,
+                click = { onSetCompleted(!assignment.locallyCompleted) },
+            )
+            Text("仅在本机记录，不会向 Canvas 提交作业。", color = scheme.onSurfaceVariantSummary,
+                style = fonts.footnote1)
+        }
         assignment.unlockAtEpochMs?.let {
             Text("开放时间：${formatNoticeTime(it)}", color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
         }
@@ -669,13 +663,7 @@ internal fun NoticeDetailPage(
 ) {
     val uriHandler = LocalUriHandler.current
     var openFailed by remember { mutableStateOf(false) }
-    BackHandler(onBack = onClose)
-    Column(
-        Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        HyperChip("返回", icon = MiuixIcons.ChevronBackward, click = onClose)
+    SecondaryScreen("公告详情", onClose, horizontal = 16.dp, compactTitle = true) {
         Text(
             notice.title,
             color = scheme.onSurface,

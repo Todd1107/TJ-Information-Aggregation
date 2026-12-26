@@ -26,7 +26,7 @@ object AssignmentMerge {
             } else if (old.contentHash != assignment.contentHash) {
                 updatedCount += 1
             }
-            AssignmentEntity(
+            val entity = AssignmentEntity(
                 sourceId = CANVAS_SOURCE_ID,
                 accountKey = accountKey,
                 remoteId = assignment.remoteId,
@@ -48,6 +48,9 @@ object AssignmentMerge {
                 firstSeenAtEpochMs = old?.firstSeenAtEpochMs ?: nowEpochMs,
                 fetchedAtEpochMs = nowEpochMs,
             )
+            if (old?.locallyCompleted == true && old.accountKey == accountKey &&
+                old.sourceId == CANVAS_SOURCE_ID && entity.canMarkComplete()
+            ) entity.copy(locallyCompleted = true) else entity
         }
         return Result(merged, newCount, updatedCount)
     }
