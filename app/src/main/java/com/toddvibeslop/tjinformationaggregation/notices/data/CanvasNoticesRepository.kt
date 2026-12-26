@@ -39,14 +39,14 @@ interface NoticesRepository {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CanvasNoticesRepository(
-    context: Context,
+    private val context: Context,
     private val client: CanvasApiClient = CanvasApiClient(),
-    private val credentialStore: CanvasCredentialStore = CanvasCredentialStore(context),
-    private val database: NoticesDatabase = NoticesDatabase.get(context),
     private val now: () -> Long = System::currentTimeMillis,
     private val jitterMs: () -> Long = { Random.nextLong(0L, 5_000L) },
 ) : NoticesRepository {
-    private val dao = database.noticeDao()
+    private val credentialStore by lazy { CanvasCredentialStore(context) }
+    private val database by lazy { NoticesDatabase.get(context) }
+    private val dao by lazy { database.noticeDao() }
     private val mutex = Mutex()
     private val _accountKey = MutableStateFlow<String?>(null)
     private var initialized = false

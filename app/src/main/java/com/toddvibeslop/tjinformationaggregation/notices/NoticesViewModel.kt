@@ -66,7 +66,12 @@ class NoticesViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, NoticesUiState())
 
-    init {
+    private var initialized = false
+
+    /** Deferred until the notification page or Canvas settings is actually opened. */
+    fun ensureInitialized() {
+        if (initialized) return
+        initialized = true
         viewModelScope.launch {
             runCatching { repository.initialize() }
             loading.value = false

@@ -118,7 +118,6 @@ internal fun Schedule(
     weeks: PagerState,
     today: LocalDate,
     courseView: CourseView,
-    prewarm: Boolean,
     choose: (ScheduleOccurrence) -> Unit,
 ) {
     var selectedDay by rememberSaveable { mutableIntStateOf(today.dayOfWeek.value) }
@@ -132,9 +131,8 @@ internal fun Schedule(
     }
     HorizontalPager(
         weeks,
-        Modifier.fillMaxSize().safeDrawingPadding().padding(top = 56.dp),
+        Modifier.fillMaxSize().systemBarsPadding().padding(top = 56.dp),
         flingBehavior = PagerDefaults.flingBehavior(weeks, snapAnimationSpec = Motion.paging),
-        beyondViewportPageCount = if (prewarm) 1 else 0,
     ) { index ->
         val week = index + 1
         val monday = display.firstMonday.plusWeeks((week - 1).toLong())
@@ -499,42 +497,61 @@ private fun overviewWeeks(weeks: Set<Int>): String {
     return com.toddvibeslop.tjinformationaggregation.school.importer.WeeksParser.format(weeks)
 }
 
-private data class TermCell(val day: Int, val first: Int, val last: Int, val entries: List<ScheduleEntry>)
+internal data class OverviewBlock(
+    val entry: ScheduleEntry,
+    val lane: Int,
+    val lanes: Int,
+)
 
-private fun termCells(entries: List<ScheduleEntry>): List<TermCell> = buildList {
-    for ((day, dayEntries) in entries.groupBy { it.day }) {
-        var first = 0
-        var last = 0
-        val group = mutableListOf<ScheduleEntry>()
-        for (lesson in dayEntries.sortedWith(compareBy({ it.first }, { it.last }, { it.title }))) {
-            if (group.isNotEmpty() && lesson.first > last) {
-                add(TermCell(day, first, last, group.toList()))
-                group.clear()
-            }
-            if (group.isEmpty()) {
-                first = lesson.first
-                last = lesson.last
-            } else last = maxOf(last, lesson.last)
-            group += lesson
+/**
+ * One color block per real meeting, placed in the exact periods it occupies.
+ * Meetings of the same course at the same day/time/room are combined so a
+ * disjoint week range is written in the block instead of splitting the block.
+ * Overlapping meetings get independent lanes inside the day column.
+ */
+internal fun overviewBlocks(entries: List<ScheduleEntry>): List<OverviewBlock> {
+    val merged = entries.groupBy { listOf(it.title, it.colorSeed.toString(), it.day.toString(), it.first.toString(), it.last.toString()) }
+        .values
+        .map { sameMeeting ->
+            val first = sameMeeting.first()
+            if (sameMeeting.size == 1) first
+            else first.copy(
+                id = sameMeeting.joinToString("+") { it.id },
+                weeks = sameMeeting.flatMap { it.weeks }.toSet(),
+                room = sameMeeting.map { it.room }.filter { it.isNotBlank() }.distinct().joinToString(" / "),
+                teacher = sameMeeting.map { it.teacher }.filter { it.isNotBlank() }.distinct().joinToString(" / "),
+            )
         }
-        if (group.isNotEmpty()) add(TermCell(day, first, last, group.toList()))
-    }
+    return merged.groupBy { it.day }.flatMap { (_, dayEntries) ->
+        val groups = mutableListOf<MutableList<ScheduleEntry>>()
+        var lastPeriod = 0
+        for (entry in dayEntries.sortedWith(compareBy({ it.first }, { it.last }, { it.title }))) {
+            if (entry.first > lastPeriod) groups += mutableListOf<ScheduleEntry>()
+            groups.last().add(entry)
+            lastPeriod = maxOf(lastPeriod, entry.last)
+        }
+        groups.flatMap { group ->
+            val lanes = assignLanes(group)
+            val laneCount = lanes.values.max() + 1
+            group.map { OverviewBlock(it, lanes.getValue(it.id), laneCount) }
+        }
+    }.sortedWith(compareBy({ it.entry.day }, { it.entry.first }, { it.lane }, { it.entry.title }))
 }
 
 @Composable
 internal fun ScheduleOverview(display: ScheduleDisplay, choose: (ScheduleOccurrence) -> Unit) {
-    val cells = remember(display.entries) { termCells(display.entries) }
+    val blocks = remember(display.entries) { overviewBlocks(display.entries) }
     val dark = isSystemInDarkTheme()
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(top = 56.dp, start = 6.dp, end = 6.dp)) {
+    Column(Modifier.fillMaxSize().systemBarsPadding().padding(top = 56.dp, start = 6.dp, end = 6.dp)) {
         Row(Modifier.fillMaxWidth().height(38.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("节次", Modifier.width(30.dp), fontSize = 10.sp,
+            Text("节次", Modifier.width(34.dp), fontSize = 10.sp,
                 color = scheme.onSurfaceVariantSummary, textAlign = TextAlign.Center)
             for (day in weekdays) {
                 Text("周$day", Modifier.weight(1f), fontSize = 12.sp,
                     color = scheme.onSurface, textAlign = TextAlign.Center)
             }
         }
-        if (cells.isEmpty()) {
+        if (blocks.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("还没有课程", color = scheme.onSurfaceVariantSummary, style = fonts.body2)
             }
@@ -550,58 +567,69 @@ internal fun ScheduleOverview(display: ScheduleDisplay, choose: (ScheduleOccurre
                         Text(time.second, color = scheme.onSurfaceVariantSummary, fontSize = 9.sp)
                     }
                 }
-                for (cell in cells) {
+                for (block in blocks) {
+                    val entry = block.entry
                     Column(Modifier.padding(1.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        for (entry in cell.entries) {
-                            val (light, deep) = paletteFor(entry.colorSeed)
-                            val ink = Color(if (dark) light else deep)
-                            val fill = lerp(Color(if (dark) deep else light), scheme.surfaceContainer, if (dark) .16f else .08f)
-                            Column(
-                                Modifier.fillMaxWidth().press {
-                                    val week = if (display.homeWeek in entry.weeks) display.homeWeek
-                                        else entry.weeks.minOrNull() ?: display.homeWeek
-                                    val date = display.firstMonday.plusWeeks(week - 1L).plusDays(entry.day - 1L)
-                                    choose(ScheduleOccurrence(entry, week, date))
-                                }.background(fill, RoundedCornerShape(8.dp)).padding(horizontal = 3.dp, vertical = 5.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text(entry.title, color = ink, fontSize = 11.sp, lineHeight = 13.sp,
-                                    textAlign = TextAlign.Center, fontWeight = FontWeight.Bold)
-                                Text(overviewWeeks(entry.weeks), color = ink.copy(alpha = .88f), fontSize = 9.sp,
-                                    lineHeight = 11.sp, textAlign = TextAlign.Center)
-                            }
+                        val (light, deep) = paletteFor(entry.colorSeed)
+                        val ink = Color(if (dark) light else deep)
+                        val fill = lerp(Color(if (dark) deep else light), scheme.surfaceContainer, if (dark) .16f else .08f)
+                        Column(
+                            Modifier.fillMaxSize().press {
+                                val week = if (display.homeWeek in entry.weeks) display.homeWeek
+                                    else entry.weeks.minOrNull() ?: display.homeWeek
+                                val date = display.firstMonday.plusWeeks(week - 1L).plusDays(entry.day - 1L)
+                                choose(ScheduleOccurrence(entry, week, date))
+                            }.background(fill, RoundedCornerShape(8.dp)).padding(horizontal = 3.dp, vertical = 5.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(entry.title, color = ink, fontSize = 11.sp, lineHeight = 13.sp,
+                                textAlign = TextAlign.Center, fontWeight = FontWeight.Bold)
+                            Text(overviewWeeks(entry.weeks), color = ink.copy(alpha = .88f), fontSize = 9.sp,
+                                lineHeight = 11.sp, textAlign = TextAlign.Center)
                         }
                     }
                 }
             },
         ) { measurables, constraints ->
             val periodCount = display.periods.size
-            val gutter = 30.dp.roundToPx().coerceAtMost(constraints.maxWidth)
-            val daySpace = constraints.maxWidth - gutter
+            val gutter = 34.dp.roundToPx().coerceAtMost(constraints.maxWidth)
+            val daySpace = (constraints.maxWidth - gutter).coerceAtLeast(1)
             fun dayStart(day: Int) = gutter + daySpace * day / 7
             val labels = measurables.take(periodCount).map { it.measure(Constraints.fixedWidth(gutter)) }
-            val rowHeights = IntArray(periodCount) { index -> maxOf(55.dp.roundToPx(), labels[index].height + 3.dp.roundToPx()) }
-            val groups = cells.mapIndexed { index, cell ->
-                val width = dayStart(cell.day) - dayStart(cell.day - 1)
-                val placeable = measurables[periodCount + index].measure(Constraints.fixedWidth(width))
-                val rowRange = cell.first - 1 until cell.last
-                val deficit = (placeable.height - rowRange.sumOf { rowHeights[it] }).coerceAtLeast(0)
+            val rowHeights = IntArray(periodCount) { index -> maxOf(46.dp.roundToPx(), labels[index].height + 3.dp.roundToPx()) }
+            val blockWidths = blocks.map { block ->
+                ((dayStart(block.entry.day) - dayStart(block.entry.day - 1)) / block.lanes).coerceAtLeast(1)
+            }
+            val intrinsicHeights = blocks.indices.map { index ->
+                measurables[periodCount + index].minIntrinsicHeight(blockWidths[index])
+            }
+            blocks.forEachIndexed { index, block ->
+                val rowRange = block.entry.first - 1 until block.entry.last
+                val deficit = (intrinsicHeights[index] - rowRange.sumOf { rowHeights[it] }).coerceAtLeast(0)
                 if (deficit > 0) {
                     for (row in rowRange) rowHeights[row] += deficit / rowRange.count()
                     rowHeights[rowRange.last] += deficit % rowRange.count()
                 }
-                placeable
             }
             val rowStarts = IntArray(periodCount + 1)
             for (index in rowHeights.indices) rowStarts[index + 1] = rowStarts[index] + rowHeights[index]
+            val placeables = blocks.mapIndexed { index, block ->
+                val span = (rowStarts[block.entry.last] - rowStarts[block.entry.first - 1]).coerceAtLeast(1)
+                measurables[periodCount + index].measure(Constraints.fixed(blockWidths[index], span))
+            }
             layout(constraints.maxWidth, rowStarts.last().coerceAtLeast(constraints.minHeight)) {
                 labels.forEachIndexed { index, label ->
                     label.placeRelative((gutter - label.width) / 2, rowStarts[index] + (rowHeights[index] - label.height) / 2)
                 }
-                groups.forEachIndexed { index, group ->
-                    val cell = cells[index]
-                    group.placeRelative(dayStart(cell.day - 1), rowStarts[cell.first - 1])
+                placeables.forEachIndexed { index, placeable ->
+                    val block = blocks[index]
+                    val dayWidth = dayStart(block.entry.day) - dayStart(block.entry.day - 1)
+                    val laneWidth = dayWidth / block.lanes
+                    placeable.placeRelative(
+                        dayStart(block.entry.day - 1) + laneWidth * block.lane,
+                        rowStarts[block.entry.first - 1],
+                    )
                 }
             }
         }

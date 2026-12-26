@@ -69,6 +69,9 @@ class NoticesViewModelTest {
     @Test fun initializeAndConnectExposeStateAndMessage() = runTest(mainDispatcher.dispatcher) {
         val repo = FakeRepository()
         val vm = NoticesViewModel(repo)
+        vm.ensureInitialized()
+        vm.ensureInitialized()
+        vm.ensureInitialized()
         advanceUntilIdle()
         assertEquals(1, repo.initialized)
         assertFalse(vm.state.value.loading)
@@ -115,5 +118,78 @@ class NoticesViewModelTest {
         assertEquals(1, repo.removeCalls)
         assertFalse(vm.state.value.connected)
         assertTrue(vm.state.value.message?.contains("已移除") == true)
+    }
+
+    @Test fun initializeRunsOnceEvenWhenItFails() = runTest(mainDispatcher.dispatcher) {
+        var initializeCalls = 0
+        val repo = object : NoticesRepository {
+            override val accountKey = MutableStateFlow<String?>(null)
+            override val notices = MutableStateFlow<List<NoticeEntity>>(emptyList())
+            override val assignments = MutableStateFlow<List<AssignmentEntity>>(emptyList())
+            override val syncState = MutableStateFlow<NoticeSyncEntity?>(null)
+            override val courseCount = MutableStateFlow(0)
+
+            override suspend fun initialize() {
+                initializeCalls += 1
+                throw IllegalStateException("initialize failed")
+            }
+
+            override suspend fun connect(rawToken: String): CanvasSyncOutcome =
+                CanvasSyncOutcome(true, "已连接")
+
+            override suspend fun syncNow(): CanvasSyncOutcome =
+                CanvasSyncOutcome(true, "同步完成")
+
+            override suspend fun removeCredential() {}
+
+            override suspend fun markRead(remoteId: String, read: Boolean) {}
+
+            override suspend fun markAllRead() {}
+        }
+        val vm = NoticesViewModel(repo)
+        vm.ensureInitialized()
+        vm.ensureInitialized()
+        advanceUntilIdle()
+        assertEquals(1, initializeCalls)
+        assertFalse(vm.state.value.loading)
+    }
+
+    @Test fun repositoryFailuresSurfaceFallbackMessages() = runTest(mainDispatcher.dispatcher) {
+        val repo = object : NoticesRepository {
+            override val accountKey = MutableStateFlow<String?>(null)
+            override val notices = MutableStateFlow<List<NoticeEntity>>(emptyList())
+            override val assignments = MutableStateFlow<List<AssignmentEntity>>(emptyList())
+            override val syncState = MutableStateFlow<NoticeSyncEntity?>(null)
+            override val courseCount = MutableStateFlow(0)
+
+            override suspend fun initialize() {}
+
+            override suspend fun connect(rawToken: String): CanvasSyncOutcome {
+                throw IllegalStateException("connect failed")
+            }
+
+            override suspend fun syncNow(): CanvasSyncOutcome {
+                throw IllegalStateException("sync failed")
+            }
+
+            override suspend fun removeCredential() {
+                throw IllegalStateException("remove failed")
+            }
+
+            override suspend fun markRead(remoteId: String, read: Boolean) {}
+
+            override suspend fun markAllRead() {}
+        }
+        val vm = NoticesViewModel(repo)
+        vm.connect("token")
+        advanceUntilIdle()
+        assertEquals("无法保存或验证访问令牌，请重试", vm.state.value.message)
+        assertFalse(vm.state.value.syncing)
+        vm.syncNow()
+        advanceUntilIdle()
+        assertEquals("同步失败，请稍后重试", vm.state.value.message)
+        vm.removeCredential()
+        advanceUntilIdle()
+        assertEquals("移除访问令牌失败，请重试", vm.state.value.message)
     }
 }

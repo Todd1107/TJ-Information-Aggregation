@@ -192,6 +192,110 @@ class AssignmentTest {
         assertEquals("未提交", assignmentSubmissionLabel(base))
         assertEquals("已提交", assignmentSubmissionLabel(base.copy(submittedAtEpochMs = 5L)))
         assertEquals("已免交", assignmentSubmissionLabel(base.copy(excused = true)))
+        assertFalse(assignmentCompleted(base))
+        assertTrue(assignmentCompleted(base.copy(submittedAtEpochMs = 5L)))
+        assertTrue(assignmentCompleted(base.copy(submissionState = "graded")))
+        assertTrue(assignmentCompleted(base.copy(excused = true)))
         assertFalse(assignmentDeadlineLabel(now + 3_600_000L, now).isBlank())
+    }
+
+    @Test fun assignmentCompletedCoversEveryTerminalStateAndRejectsActiveOnes() {
+        val base = AssignmentEntity(
+            sourceId = CANVAS_SOURCE_ID, accountKey = "a", remoteId = "1", courseId = "c",
+            courseName = "课程", title = "作业", description = "", dueAtEpochMs = null,
+            lockAtEpochMs = null, unlockAtEpochMs = null, pointsPossible = null,
+            submissionTypes = "", originalUrl = "https://canvas.tongji.edu.cn/courses/1/assignments/1",
+            omitFromFinalGrade = false, submittedAtEpochMs = null, submissionState = "unsubmitted",
+            excused = false, contentHash = "h", firstSeenAtEpochMs = 1L, fetchedAtEpochMs = 1L,
+        )
+        assertTrue(assignmentCompleted(base.copy(submissionState = "submitted")))
+        assertTrue(assignmentCompleted(base.copy(submissionState = "pending_review")))
+        assertTrue(assignmentCompleted(base.copy(submissionState = "graded")))
+        assertFalse(assignmentCompleted(base.copy(submissionState = "in_progress")))
+        assertFalse(assignmentCompleted(base.copy(submissionState = null)))
+        assertFalse(assignmentCompleted(base.copy(excused = null)))
+        assertTrue(assignmentCompleted(base.copy(submittedAtEpochMs = 7L, submissionState = "in_progress")))
+        assertTrue(assignmentCompleted(base.copy(excused = true, submissionState = "unsubmitted")))
+        assertNull(assignmentSubmissionLabel(base.copy(submissionState = "in_progress")))
+    }
+
+    @Test fun assignmentMergeCountsUnchangedContentAsNoUpdate() {
+        val old = AssignmentEntity(
+            sourceId = CANVAS_SOURCE_ID,
+            accountKey = "account",
+            remoteId = "101:1",
+            courseId = "101",
+            courseName = "课程一",
+            title = "旧作业",
+            description = "旧说明",
+            dueAtEpochMs = 1_000L,
+            lockAtEpochMs = null,
+            unlockAtEpochMs = null,
+            pointsPossible = 10.0,
+            submissionTypes = "online_upload",
+            originalUrl = "https://canvas.tongji.edu.cn/courses/101/assignments/1",
+            omitFromFinalGrade = false,
+            submittedAtEpochMs = null,
+            submissionState = "unsubmitted",
+            excused = false,
+            contentHash = "same",
+            firstSeenAtEpochMs = 111L,
+            fetchedAtEpochMs = 100L,
+        )
+        val incoming = CanvasIncomingAssignment(
+            remoteId = "101:1",
+            courseId = "101",
+            courseName = "课程一",
+            title = "旧作业",
+            description = "旧说明",
+            dueAtEpochMs = 1_000L,
+            lockAtEpochMs = null,
+            unlockAtEpochMs = null,
+            pointsPossible = 10.0,
+            submissionTypes = listOf("online_upload"),
+            originalUrl = "https://canvas.tongji.edu.cn/courses/101/assignments/1",
+            omitFromFinalGrade = false,
+            submittedAtEpochMs = null,
+            submissionState = "unsubmitted",
+            excused = false,
+            contentHash = "same",
+        )
+        val result = AssignmentMerge.merge("account", listOf(incoming), listOf(old), 500L)
+        assertEquals(0, result.newCount)
+        assertEquals(0, result.updatedCount)
+        val merged = result.assignments.single()
+        assertEquals("same", merged.contentHash)
+        assertEquals(111L, merged.firstSeenAtEpochMs)
+        assertEquals(500L, merged.fetchedAtEpochMs)
+    }
+
+    @Test fun deadlineLabelRoundsAtExactHourAndDayBoundaries() {
+        val now = 1_000_000_000L
+        val hour = 60L * 60L * 1000L
+        val day = 24L * hour
+        assertEquals("1 小时后截止", assignmentDeadlineLabel(now + hour, now))
+        assertEquals("明天截止", assignmentDeadlineLabel(now + day, now))
+        assertEquals("2 天后截止", assignmentDeadlineLabel(now + 2 * day, now))
+        assertEquals("3 天后截止", assignmentDeadlineLabel(now + 2 * day + 1, now))
+        assertEquals("7 天后截止", assignmentDeadlineLabel(now + 7 * day, now))
+        assertEquals("8 天后截止", assignmentDeadlineLabel(now + 7 * day + 1, now))
+    }
+
+    @Test fun futureTerminalStateWithoutSubmissionStaysActiveForReminders() {
+        val now = 1_000_000_000L
+        val base = AssignmentEntity(
+            sourceId = CANVAS_SOURCE_ID, accountKey = "a", remoteId = "1", courseId = "c",
+            courseName = "课程", title = "作业", description = "", dueAtEpochMs = now + 60_000L,
+            lockAtEpochMs = null, unlockAtEpochMs = null, pointsPossible = null,
+            submissionTypes = "", originalUrl = "https://canvas.tongji.edu.cn/courses/1/assignments/1",
+            omitFromFinalGrade = false, submittedAtEpochMs = null, submissionState = "graded",
+            excused = false, contentHash = "h", firstSeenAtEpochMs = 1L, fetchedAtEpochMs = 1L,
+        )
+        assertFalse(assignmentCompleted(base, now))
+        assertFalse(assignmentCompleted(base.copy(submissionState = "pending_review"), now))
+        assertTrue(assignmentCompleted(base.copy(submittedAtEpochMs = 5L), now))
+        assertTrue(assignmentCompleted(base.copy(dueAtEpochMs = now - 1L), now))
+        assertTrue(assignmentCompleted(base.copy(dueAtEpochMs = null), now))
+        assertTrue(assignmentCompleted(base.copy(excused = true), now))
     }
 }

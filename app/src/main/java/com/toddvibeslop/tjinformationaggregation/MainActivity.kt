@@ -1,9 +1,11 @@
 package com.toddvibeslop.tjinformationaggregation
 
+import android.app.Activity
 import android.app.ActivityManager
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import android.webkit.CookieManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -22,10 +24,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -43,11 +46,14 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -63,6 +69,7 @@ import com.toddvibeslop.tjinformationaggregation.notices.AssignmentDetailPage
 import com.toddvibeslop.tjinformationaggregation.notices.NoticesPage
 import com.toddvibeslop.tjinformationaggregation.notices.NoticesUiState
 import com.toddvibeslop.tjinformationaggregation.notices.NoticesViewModel
+import com.toddvibeslop.tjinformationaggregation.notices.CanvasSettingsPage
 import java.time.LocalDate
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -139,15 +146,33 @@ private fun CampusApp() {
         tertiaryContainer = Color(0xFF30CB52),
     )
     MiuixTheme(colors = colors) {
+        val darkTheme = isSystemInDarkTheme()
+        val view = LocalView.current
+        LaunchedEffect(view, darkTheme) {
+            val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
+            if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightNavigationBars = !darkTheme
+                isAppearanceLightStatusBars = !darkTheme
+            }
+        }
         val today = remember { LocalDate.now() }
         val calendarPrefs = remember(context) { calendarPreferences(context) }
         var hasCalendar by remember { mutableStateOf(calendarPrefs.getBoolean("tongji_2026_1", false)) }
         var schoolOpen by remember { mutableStateOf(false) }
+        var canvasSettingsOpen by remember { mutableStateOf(false) }
         var settingsOpen by remember { mutableStateOf(false) }
         var selectedNoticeId by remember { mutableStateOf<String?>(null) }
         val selectedNotice = noticesState.notices.firstOrNull { it.remoteId == selectedNoticeId }
         var selectedAssignmentId by remember { mutableStateOf<String?>(null) }
         val selectedAssignment = noticesState.assignments.firstOrNull { it.remoteId == selectedAssignmentId }
+        LaunchedEffect(view, canvasSettingsOpen) {
+            val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
+            window.setSoftInputMode(
+                if (canvasSettingsOpen) WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+                else WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE,
+            )
+        }
         val schedule by produceState<ScheduleStartup>(ScheduleStartup.Loading, snapshots, today, hasCalendar) {
             val loaded = snapshots ?: return@produceState
             value = withContext(Dispatchers.Default) {
@@ -159,6 +184,9 @@ private fun CampusApp() {
         }
         val display = (schedule as? ScheduleStartup.Ready)?.display
         var webTask by remember { mutableStateOf<WebPurpose?>(null) }
+        val captureBackdrop = !(schoolOpen || canvasSettingsOpen || settingsOpen ||
+            selectedNoticeId != null || selectedAssignmentId != null || webTask != null ||
+            importState !is ImportState.Idle)
         Box(Modifier.fillMaxSize().background(scheme.background)) {
             CampusContent(
                 display = display,
@@ -169,15 +197,20 @@ private fun CampusApp() {
                 onOpenSchool = { schoolOpen = true },
                 onOpenSettings = { settingsOpen = true },
                 noticesState = noticesState,
-                onConnectCanvas = noticesViewModel::connect,
                 onSyncNotices = noticesViewModel::syncNow,
-                onRemoveCanvasCredential = noticesViewModel::removeCredential,
                 onMarkAllRead = noticesViewModel::markAllRead,
                 onOpenNotice = { remoteId ->
                     selectedNoticeId = remoteId
                     noticesViewModel.markRead(remoteId, true)
                 },
                 onOpenAssignment = { remoteId -> selectedAssignmentId = remoteId },
+                onOpenCanvasSettings = {
+                    noticesViewModel.ensureInitialized()
+                    schoolOpen = false
+                    canvasSettingsOpen = true
+                },
+                onInitializeNotices = noticesViewModel::ensureInitialized,
+                captureBackdrop = captureBackdrop,
                 onDismissNoticeMessage = noticesViewModel::dismissMessage,
             )
             SecondaryPage(visible = schoolOpen) {
@@ -192,11 +225,25 @@ private fun CampusApp() {
                     onImportExam = { webTask = WebPurpose.EXAM },
                     onUndoTimetable = { viewModel.undo(com.toddvibeslop.tjinformationaggregation.school.model.ImportKind.TIMETABLE) },
                     onUndoExams = { viewModel.undo(com.toddvibeslop.tjinformationaggregation.school.model.ImportKind.EXAM) },
+                    onOpenCanvasSettings = {
+                        noticesViewModel.ensureInitialized()
+                        canvasSettingsOpen = true
+                    },
                     onSwitchAccount = {
                         if (viewModel.startNewAccount()) {
                             CookieManager.getInstance().removeAllCookies { webTask = WebPurpose.LOGIN }
                         }
                     },
+                )
+            }
+            SecondaryPage(visible = canvasSettingsOpen) {
+                CanvasSettingsPage(
+                    state = noticesState,
+                    onConnect = noticesViewModel::connect,
+                    onSync = noticesViewModel::syncNow,
+                    onRemoveCredential = noticesViewModel::removeCredential,
+                    onDismissMessage = noticesViewModel::dismissMessage,
+                    onClose = { canvasSettingsOpen = false },
                 )
             }
             SecondaryPage(visible = settingsOpen) {
@@ -280,12 +327,13 @@ private fun CampusContent(
     onOpenSchool: () -> Unit,
     onOpenSettings: () -> Unit,
     noticesState: NoticesUiState,
-    onConnectCanvas: (String) -> Unit,
     onSyncNotices: () -> Unit,
-    onRemoveCanvasCredential: () -> Unit,
     onMarkAllRead: () -> Unit,
     onOpenNotice: (String) -> Unit,
     onOpenAssignment: (String) -> Unit,
+    onOpenCanvasSettings: () -> Unit,
+    onInitializeNotices: () -> Unit,
+    captureBackdrop: Boolean,
     onDismissNoticeMessage: () -> Unit,
 ) {
     val pager = rememberPagerState { Section.entries.size }
@@ -293,13 +341,6 @@ private fun CampusContent(
         rememberPagerState(initialPage = (display?.homeWeek ?: 1) - 1) { display?.totalWeeks ?: 1 }
     }
     var courseView by rememberSaveable { mutableStateOf(CourseView.Week) }
-    var prewarm by remember { mutableStateOf(false) }
-    LaunchedEffect(loading) {
-        if (!loading) {
-            delay(500)
-            prewarm = true
-        }
-    }
     var selected by remember { mutableStateOf<ScheduleOccurrence?>(null) }
     var dismissing by remember { mutableStateOf(false) }
     val blur by animateDpAsState(if (selected != null && !dismissing) 12.dp else 0.dp, Motion.settle())
@@ -313,10 +354,13 @@ private fun CampusContent(
     Box(Modifier.fillMaxSize().background(scheme.background).blur(blur)) {
         HorizontalPager(
             pager,
-            Modifier.fillMaxSize().capture(layer) { !pager.isScrollInProgress && !weeks.isScrollInProgress },
+            Modifier.fillMaxSize()
+                .graphicsLayer { alpha = if (captureBackdrop) 1f else 0f }
+                .then(if (captureBackdrop) Modifier else Modifier.clearAndSetSemantics {})
+                .capture(layer) {
+                    captureBackdrop && !pager.isScrollInProgress && !weeks.isScrollInProgress
+                },
             flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = Motion.paging),
-            // Keep the four root pages composed so cross-tab motion does not build each page mid-flight.
-            beyondViewportPageCount = if (prewarm) Section.entries.lastIndex else 0,
             userScrollEnabled = menu == null && pager.settledPage != 0,
         ) { index ->
             when (Section.entries[index]) {
@@ -331,59 +375,61 @@ private fun CampusContent(
                         if (courseView == CourseView.Overview) {
                             ScheduleOverview(display) { selected = it }
                         } else {
-                            Schedule(display, weeks, today, courseView, prewarm) { selected = it }
+                            Schedule(display, weeks, today, courseView) { selected = it }
                         }
                     }
                 }
                 Section.Notices -> NoticesPage(
                     compact = compact,
                     state = noticesState,
-                    onConnect = onConnectCanvas,
                     onSync = onSyncNotices,
-                    onRemoveCredential = onRemoveCanvasCredential,
                     onMarkAllRead = onMarkAllRead,
                     onOpenNotice = onOpenNotice,
                     onOpenAssignment = onOpenAssignment,
+                    onOpenCanvasSettings = onOpenCanvasSettings,
+                    onInitialize = onInitializeNotices,
                     onDismissMessage = onDismissNoticeMessage,
                 )
                 Section.More -> Placeholder(Section.entries[index], compact)
                 Section.Profile -> ProfilePage(compact, onOpenSchool = onOpenSchool)
             }
         }
-        CampusHeader(
-            pager, compact, weeks, menu != null,
-            homeWeek = display?.homeWeek ?: 1, badge = display?.badge.orEmpty(),
-            examWeeks = display?.examWeeks ?: IntRange.EMPTY, showWeek = display != null,
-            courseView = courseView, onCloseOverview = { courseView = CourseView.Week },
-        ) { kind, bounds ->
-            if (!pager.isScrollInProgress) {
-                anchor = bounds
-                menu = kind
+        if (captureBackdrop) {
+            CampusHeader(
+                pager, compact, weeks, menu != null,
+                homeWeek = display?.homeWeek ?: 1, badge = display?.badge.orEmpty(),
+                examWeeks = display?.examWeeks ?: IntRange.EMPTY, showWeek = display != null,
+                courseView = courseView, onCloseOverview = { courseView = CourseView.Week },
+            ) { kind, bounds ->
+                if (!pager.isScrollInProgress) {
+                    anchor = bounds
+                    menu = kind
+                }
             }
-        }
-        Box(
-            Modifier.align(Alignment.BottomCenter).padding(
-                bottom = maxOf(
-                    24.dp,
-                    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+            Box(
+                Modifier.align(Alignment.BottomCenter).padding(
+                    bottom = maxOf(
+                        24.dp,
+                        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                    ),
                 ),
-            ),
-        ) {
-            CampusDock(layer, pager, weeks)
-        }
-        menu?.let { kind ->
-            ScheduleMenu(kind, layer, anchor, closing, courseView, overviewAvailable = display != null, dismiss = { closing = true }) { action ->
-                menu = null
-                closing = false
-                when (action) {
-                    ScheduleMenuAction.ImportCourses -> onOpenTimetable()
-                    ScheduleMenuAction.ImportExams -> onOpenExam()
-                    ScheduleMenuAction.CourseSettings -> onOpenSettings()
-                    ScheduleMenuAction.Overview -> if (display != null) { courseView = CourseView.Overview }
-                    ScheduleMenuAction.Week -> courseView = CourseView.Week
-                    ScheduleMenuAction.Day -> courseView = CourseView.Day
-                    ScheduleMenuAction.ViewOptions -> Unit
-                    null -> Unit
+            ) {
+                CampusDock(layer, pager, weeks)
+            }
+            menu?.let { kind ->
+                ScheduleMenu(kind, layer, anchor, closing, courseView, overviewAvailable = display != null, dismiss = { closing = true }) { action ->
+                    menu = null
+                    closing = false
+                    when (action) {
+                        ScheduleMenuAction.ImportCourses -> onOpenTimetable()
+                        ScheduleMenuAction.ImportExams -> onOpenExam()
+                        ScheduleMenuAction.CourseSettings -> onOpenSettings()
+                        ScheduleMenuAction.Overview -> if (display != null) { courseView = CourseView.Overview }
+                        ScheduleMenuAction.Week -> courseView = CourseView.Week
+                        ScheduleMenuAction.Day -> courseView = CourseView.Day
+                        ScheduleMenuAction.ViewOptions -> Unit
+                        null -> Unit
+                    }
                 }
             }
         }
@@ -400,8 +446,8 @@ private fun CampusContent(
 private fun Placeholder(section: Section, compact: Boolean) {
     val colors = MiuixTheme.colorScheme
     Column(
-        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp)
+        Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp)
             .padding(top = if (compact) 56.dp else 124.dp, bottom = 80.dp),
     ) {
         Spacer(Modifier.weight(1f))

@@ -6,6 +6,8 @@ import com.toddvibeslop.tjinformationaggregation.school.TongjiSchoolConfig
 import com.toddvibeslop.tjinformationaggregation.school.model.ExamSnapshot
 import com.toddvibeslop.tjinformationaggregation.school.model.ImportKind
 import com.toddvibeslop.tjinformationaggregation.school.model.TimetableSnapshot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,7 +57,7 @@ class RoomSchoolRepository(context: Context) : SchoolRepository {
             TongjiSchoolConfig.TERM_ID,
             ImportKind.TIMETABLE.storageKey,
         ).map { rows -> rows.firstOrNull()?.let(::decodeTimetable) }
-    }
+    }.flowOn(Dispatchers.Default)
     override val exams: Flow<ExamSnapshot?> = _accountKey.flatMapLatest { account ->
         dao.observe(
             TongjiSchoolConfig.SOURCE_ID,
@@ -63,7 +65,7 @@ class RoomSchoolRepository(context: Context) : SchoolRepository {
             TongjiSchoolConfig.TERM_ID,
             ImportKind.EXAM.storageKey,
         ).map { rows -> rows.firstOrNull()?.let(::decodeExams) }
-    }
+    }.flowOn(Dispatchers.Default)
     override val canUndoTimetable: Flow<Boolean> = history(ImportKind.TIMETABLE)
     override val canUndoExams: Flow<Boolean> = history(ImportKind.EXAM)
 

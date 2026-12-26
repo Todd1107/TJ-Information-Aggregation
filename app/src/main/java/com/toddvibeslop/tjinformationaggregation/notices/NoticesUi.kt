@@ -12,8 +12,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -22,7 +23,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,6 +48,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import com.toddvibeslop.tjinformationaggregation.ChipAction
 import com.toddvibeslop.tjinformationaggregation.HyperChip
 import com.toddvibeslop.tjinformationaggregation.fonts
@@ -73,31 +78,45 @@ internal fun formatNoticeTime(epochMs: Long): String =
 internal fun NoticesPage(
     compact: Boolean,
     state: NoticesUiState,
-    onConnect: (String) -> Unit,
     onSync: () -> Unit,
-    onRemoveCredential: () -> Unit,
     onMarkAllRead: () -> Unit,
     onOpenNotice: (String) -> Unit,
     onOpenAssignment: (String) -> Unit,
+    onOpenCanvasSettings: () -> Unit,
+    onInitialize: () -> Unit,
     onDismissMessage: () -> Unit,
 ) {
-    var token by remember { mutableStateOf("") }
-    var tokenEntryExpanded by rememberSaveable { mutableStateOf(false) }
-    var confirmRemove by rememberSaveable { mutableStateOf(false) }
-    var showAssignments by rememberSaveable { mutableStateOf(false) }
-    var collapsedSections by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    LaunchedEffect(Unit) { onInitialize() }
+    var showAssignments by rememberSaveable { mutableStateOf(true) }
+    var collapsedSections by rememberSaveable {
+        mutableStateOf(arrayListOf("announcements:read", "assignments:history"))
+    }
     val toggleSection: (String) -> Unit = { id ->
         collapsedSections = ArrayList(
             if (id in collapsedSections) collapsedSections - id else collapsedSections + id,
         )
     }
     val topPadding = if (compact) 56.dp else 124.dp
-    val tokenEntryVisible = state.connected && (tokenEntryExpanded || state.syncState?.requiresReauth == true)
-
+    val unreadNoticeCount = remember(state.notices) { state.notices.count { !it.isRead } }
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(state.assignments) {
+        while (state.assignments.isNotEmpty()) {
+            now = System.currentTimeMillis()
+            delay(60_000)
+        }
+    }
+    val sections = remember(state.assignments, now) { assignmentSections(state.assignments, now) }
+    val pendingCount = sections.filterNot { it.history }.sumOf { it.items.size }
+    LaunchedEffect(state.message) {
+        if (state.message?.startsWith("同步完成") == true) {
+            delay(3000)
+            onDismissMessage()
+        }
+    }
     Column(
-        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp)
-            .padding(top = topPadding, bottom = 112.dp),
+        Modifier.fillMaxSize().statusBarsPadding().padding(top = topPadding)
+            .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp)
+            .padding(bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (state.loading) {
@@ -106,236 +125,96 @@ internal fun NoticesPage(
             }
         } else if (!state.connected) {
             NoticeInfoCard(
-                "Canvas 通知",
-                "使用你个人的 Canvas 访问令牌，读取本人课程的公告。这是独立集成，不代表学校或 Canvas 官方批准。",
+                "Canvas 作业与公告",
+                "连接后可查看课程公告和作业截止时间。",
             )
-            TokenEntryCard(
-                token = token,
-                onTokenChange = { token = it },
-                syncing = state.syncing,
-                isReplacement = false,
-                onConnect = {
-                    val submitted = token.trim()
-                    if (submitted.isNotEmpty()) {
-                        onConnect(submitted)
-                        token = ""
-                    }
-                },
+            HyperChip(
+                label = "前往学校信息管理添加令牌",
+                action = ChipAction.Primary,
+                click = onOpenCanvasSettings,
             )
             state.message?.let { NoticeMessageCard(it, onDismissMessage) }
         } else {
-            CanvasStatusCard(state)
+            CanvasStatusCard(state, onSync, onOpenCanvasSettings)
             state.message?.let { NoticeMessageCard(it, onDismissMessage) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HyperChip(
-                    label = "公告 ${state.notices.size}",
-                    action = if (!showAssignments) ChipAction.Primary else ChipAction.Neutral,
-                    click = { showAssignments = false },
-                )
-                HyperChip(
-                    label = "作业 ${state.assignments.size}",
+                    label = if (pendingCount > 0) "作业 $pendingCount" else "作业",
                     action = if (showAssignments) ChipAction.Primary else ChipAction.Neutral,
                     click = { showAssignments = true },
                 )
-            }
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
                 HyperChip(
-                    label = if (state.syncing) "正在同步…" else "立即同步",
-                    action = ChipAction.Primary,
-                    enabled = !state.syncing,
-                    click = onSync,
+                    label = if (unreadNoticeCount > 0) "公告 $unreadNoticeCount" else "公告",
+                    action = if (!showAssignments) ChipAction.Primary else ChipAction.Neutral,
+                    click = { showAssignments = false },
                 )
-                if (!showAssignments && state.notices.any { !it.isRead }) {
-                    HyperChip("全部已读", enabled = !state.syncing, click = onMarkAllRead)
-                }
-                HyperChip(
-                    label = if (tokenEntryExpanded) "收起管理" else "令牌管理",
-                    enabled = !state.syncing,
-                    click = {
-                        tokenEntryExpanded = !tokenEntryExpanded
-                        confirmRemove = false
-                    },
-                )
-            }
-            if (tokenEntryVisible) {
-                TokenEntryCard(
-                    token = token,
-                    onTokenChange = { token = it },
-                    syncing = state.syncing,
-                    isReplacement = true,
-                    onConnect = {
-                        val submitted = token.trim()
-                        if (submitted.isNotEmpty()) {
-                            onConnect(submitted)
-                            token = ""
-                        }
-                    },
-                )
-            }
-            if (tokenEntryExpanded) {
-                if (confirmRemove) {
-                    NoticeInfoCard(
-                        "移除 Canvas 访问令牌？",
-                        "将删除本机 Canvas 通知、课程缓存和同步状态。课表、考试和其他数据不受影响。",
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        HyperChip("取消", click = { confirmRemove = false })
-                        HyperChip(
-                            "确认移除",
-                            action = ChipAction.Destructive,
-                            enabled = !state.syncing,
-                            click = {
-                                confirmRemove = false
-                                tokenEntryExpanded = false
-                                token = ""
-                                onRemoveCredential()
-                            },
-                        )
-                    }
-                } else {
-                    HyperChip(
-                        "移除访问令牌",
-                        action = ChipAction.Destructive,
-                        enabled = !state.syncing,
-                        click = { confirmRemove = true },
-                    )
-                }
             }
             if (showAssignments) {
                 if (state.assignments.isEmpty()) {
                     NoticeInfoCard(
                         "暂无 Canvas 作业",
-                        if (state.syncing) "正在同步，请稍候。" else "点“立即同步”读取作业名称、截止时间和提交状态。",
+                        if (state.syncing) "正在同步，请稍候。" else "点右上角同步图标读取作业名称、截止时间和提交状态。",
                     )
                 } else {
-                    AssignmentList(state.assignments, collapsedSections, toggleSection, onOpenAssignment)
+                    AssignmentList(sections, now, collapsedSections, toggleSection, onOpenAssignment)
                 }
-            } else if (state.notices.isEmpty()) {
-                NoticeInfoCard(
-                    "暂无 Canvas 公告",
-                    if (state.syncing) "正在同步，请稍候。" else "点“立即同步”读取课程公告。同步后的内容保存在本机，断网时仍可查看。",
-                )
             } else {
-                val byCourse = remember(state.notices) { state.notices.groupBy { it.courseId } }
-                byCourse.forEach { (courseId, notices) ->
-                    val sectionId = "announcements:$courseId"
-                    val expanded = sectionId !in collapsedSections
-                    val title = notices.first().courseName.ifBlank { "其他 Canvas 公告" }
-                    val unread = notices.count { !it.isRead }
-                    val count = "${notices.size} 条" + if (unread > 0) " · $unread 未读" else ""
-                    FoldableSectionHeader(title, count, expanded) { toggleSection(sectionId) }
-                    if (expanded) {
-                        notices.forEach { notice -> NoticeRow(notice) { onOpenNotice(notice.remoteId) } }
+                if (unreadNoticeCount > 0) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        HyperChip("全部已读", enabled = !state.syncing, click = onMarkAllRead)
                     }
                 }
+                AnnouncementList(state.notices, collapsedSections, toggleSection, onOpenNotice)
             }
         }
     }
 }
 
 @Composable
-private fun CanvasStatusCard(state: NoticesUiState) {
-    val sync = state.syncState
-    val unread = state.notices.count { !it.isRead }
-    val now = System.currentTimeMillis()
-    val upcomingAssignments = state.assignments.count { it.dueAtEpochMs?.let { due -> due >= now } == true }
-    Column(
-        Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(24.dp)).padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "Canvas",
-                color = scheme.onSurface,
-                style = fonts.title3,
-                fontWeight = FontWeight.Medium,
-            )
-            Spacer(Modifier.width(10.dp))
-            Text("已连接", color = scheme.onSurfaceVariantSummary, style = fonts.footnote2)
-        }
-        Text(
-            "${state.courseCount} 门在修课程 · ${state.notices.size} 条公告 · ${state.assignments.size} 项作业",
-            color = scheme.onSurfaceVariantSummary,
-            style = fonts.footnote1,
-        )
-        Text(
-            "$unread 条公告未读 · $upcomingAssignments 项作业即将截止",
-            color = scheme.onSurfaceVariantSummary,
-            style = fonts.footnote1,
-        )
-        Text(
-            when {
-                state.syncing -> "正在同步…"
-                sync?.requiresReauth == true -> "需要重新输入访问令牌"
-                sync?.lastErrorCategory != null ->
-                    (sync.lastErrorMessage ?: "上次同步失败") +
-                        (sync.lastSuccessAtEpochMs?.let { " · 上次成功 ${formatNoticeTime(it)}" } ?: "")
-                sync?.lastSuccessAtEpochMs != null -> "上次成功：${formatNoticeTime(sync.lastSuccessAtEpochMs)}"
-                else -> "尚未同步"
-            },
-            color = scheme.onSurfaceVariantSummary,
-            style = fonts.footnote1,
-        )
+private fun CanvasStatusCard(state: NoticesUiState, onSync: () -> Unit, onUpdateToken: () -> Unit) {
+    val requiresReauth = state.syncState?.requiresReauth == true
+    val dotColor = when {
+        requiresReauth -> Color(0xFFD14343)
+        else -> Color(0xFF22A06B)
     }
-}
-
-@Composable
-private fun TokenEntryCard(
-    token: String,
-    onTokenChange: (String) -> Unit,
-    syncing: Boolean,
-    isReplacement: Boolean,
-    onConnect: () -> Unit,
-) {
-    Column(
-        Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(24.dp)).padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+    Row(
+        Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(20.dp))
+            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        Box(Modifier.size(8.dp).background(dotColor, CircleShape))
+        Spacer(Modifier.width(8.dp))
+        Text("Canvas", color = scheme.onSurface, style = fonts.body1, fontWeight = FontWeight.Medium)
+        Spacer(Modifier.width(8.dp))
         Text(
-            if (isReplacement) "更换 Canvas 访问令牌" else "连接 Canvas",
-            color = scheme.onSurface,
-            style = fonts.body1,
-            fontWeight = FontWeight.Medium,
-        )
-        Text(
-            if (isReplacement) {
-                "验证成功后，旧 Canvas 本地数据会被清除，并建立新的本地分区。"
-            } else {
-                "粘贴个人访问令牌。令牌由 Android Keystore 加密后仅保存在本机，不写入日志或备份。"
-            },
+            if (requiresReauth) "需要重新验证" else "已连接",
             color = scheme.onSurfaceVariantSummary,
             style = fonts.footnote1,
         )
-        BasicTextField(
-            value = token,
-            onValueChange = onTokenChange,
-            modifier = Modifier.fillMaxWidth()
-                .background(scheme.surface, RoundedCornerShape(16.dp))
-                .border(1.dp, scheme.onSurface.copy(alpha = .08f), RoundedCornerShape(16.dp))
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            textStyle = fonts.body1.copy(color = scheme.onSurface),
-            cursorBrush = SolidColor(scheme.onSurface),
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            decorationBox = { inner ->
-                Box(contentAlignment = Alignment.CenterStart) {
-                    if (token.isEmpty()) {
-                        Text("粘贴访问令牌", color = scheme.onSurfaceVariantSummary, style = fonts.body1)
-                    }
-                    inner()
-                }
-            },
-        )
-        HyperChip(
-            label = if (syncing) "正在验证并同步…" else "保存并同步",
-            action = ChipAction.Primary,
-            enabled = !syncing && token.isNotBlank(),
-            click = onConnect,
-        )
+        Spacer(Modifier.weight(1f))
+        if (requiresReauth) {
+            HyperChip("更新令牌", action = ChipAction.Primary, click = onUpdateToken)
+            return@Row
+        }
+        Box(
+            Modifier.size(44.dp).press(enabled = !state.syncing, click = onSync)
+                .semantics {
+                    role = Role.Button
+                    contentDescription = if (state.syncing) "正在同步" else "立即同步"
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (state.syncing) {
+                InfiniteProgressIndicator(size = 18.dp)
+            } else {
+                Icon(
+                    Icons.Filled.Refresh,
+                    null,
+                    Modifier.size(22.dp),
+                    tint = scheme.onSurface,
+                )
+            }
+        }
     }
 }
 
@@ -368,7 +247,7 @@ private fun NoticeMessageCard(message: String, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun NoticeRow(notice: NoticeEntity, onClick: () -> Unit) {
+private fun NoticeRow(notice: NoticeEntity, onClick: () -> Unit, embedded: Boolean = false) {
     val description = buildString {
         if (!notice.isRead) append("未读，")
         append(notice.title)
@@ -378,8 +257,11 @@ private fun NoticeRow(notice: NoticeEntity, onClick: () -> Unit) {
         append(formatNoticeTime(notice.postedAtEpochMs))
     }
     Row(
-        Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(20.dp))
-            .press(click = onClick).padding(16.dp).semantics { contentDescription = description },
+        Modifier.fillMaxWidth()
+            .then(if (embedded) Modifier else Modifier.background(scheme.surfaceContainer, RoundedCornerShape(20.dp)))
+            .press(click = onClick)
+            .padding(horizontal = 16.dp, vertical = if (embedded) 11.dp else 16.dp)
+            .semantics { contentDescription = description },
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(
@@ -390,7 +272,7 @@ private fun NoticeRow(notice: NoticeEntity, onClick: () -> Unit) {
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(
-                "Canvas · ${notice.courseName} · ${formatNoticeTime(notice.postedAtEpochMs)}",
+                if (embedded) formatNoticeTime(notice.postedAtEpochMs) else "${notice.courseName} · ${formatNoticeTime(notice.postedAtEpochMs)}",
                 color = scheme.onSurfaceVariantSummary,
                 style = fonts.footnote1,
                 maxLines = 1,
@@ -459,31 +341,146 @@ private fun submissionTypeLabels(raw: String): String =
     raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }
         .joinToString("、") { submissionTypeLabel(it) }
 
+internal fun assignmentCompleted(
+    assignment: AssignmentEntity,
+    nowEpochMs: Long = System.currentTimeMillis(),
+): Boolean {
+    if (assignment.excused == true || assignment.submittedAtEpochMs != null) return true
+    if (assignment.submissionState !in setOf("submitted", "graded", "pending_review")) return false
+    // Some Canvas quiz items report a terminal workflow state before the due date
+    // while submitted_at is still null. Keep future deadlines visible for reminders.
+    val due = assignment.dueAtEpochMs
+    return due == null || due < nowEpochMs
+}
+
 @Composable
-private fun AssignmentList(
-    assignments: List<AssignmentEntity>,
+private fun AnnouncementList(
+    notices: List<NoticeEntity>,
     collapsedSections: Collection<String>,
     toggleSection: (String) -> Unit,
     onOpen: (String) -> Unit,
 ) {
-    val now = remember(assignments) { System.currentTimeMillis() }
-    val upcoming = assignments.filter { it.dueAtEpochMs?.let { due -> due >= now } == true }
-        .sortedBy { it.dueAtEpochMs }
-    val past = assignments.filter { it.dueAtEpochMs?.let { due -> due < now } == true }
-        .sortedByDescending { it.dueAtEpochMs }
-    val undated = assignments.filter { it.dueAtEpochMs == null }
+    val (unread, read) = remember(notices) { notices.partition { !it.isRead } }
+    val byCourse = remember(unread) {
+        unread.groupBy { it.courseId }.toList().sortedWith(
+            compareByDescending<Pair<String, List<NoticeEntity>>> { it.second.size }
+                .thenBy { it.second.firstOrNull()?.courseName.orEmpty() },
+        )
+    }
+    if (byCourse.isEmpty()) {
+        NoticeInfoCard(
+            if (read.isEmpty()) "暂无 Canvas 公告" else "公告已全部读完",
+            if (read.isEmpty()) "点右上角同步图标读取课程公告。同步后的内容保存在本机，断网时仍可查看。"
+            else "未读公告会按学科卡片展示；已读公告已自动收纳在下方。",
+        )
+    }
+    byCourse.forEach { (courseId, courseNotices) ->
+        val sectionId = "announcements:$courseId"
+        val expanded = sectionId !in collapsedSections
+        val title = courseNotices.first().courseName.ifBlank { "其他 Canvas 公告" }
+        Column(
+            Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(24.dp))
+                .padding(vertical = 4.dp),
+        ) {
+            Row(
+                Modifier.fillMaxWidth().press(click = { toggleSection(sectionId) })
+                    .semantics {
+                        heading()
+                        role = Role.Button
+                        stateDescription = if (expanded) "已展开" else "已折叠"
+                    }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    title,
+                    Modifier.weight(1f),
+                    color = scheme.onSurface,
+                    style = fonts.body1,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text("${courseNotices.size} 未读", color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
+                val rotation by animateFloatAsState(
+                    if (expanded) 90f else 0f,
+                    animationSpec = tween(150),
+                    label = "公告学科折叠箭头",
+                )
+                Icon(
+                    MiuixIcons.ChevronForward,
+                    null,
+                    Modifier.size(19.dp).rotate(rotation),
+                    tint = scheme.onSurfaceVariantSummary,
+                )
+            }
+            if (expanded) {
+                courseNotices.forEachIndexed { index, notice ->
+                    if (index > 0) {
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.onSurface.copy(alpha = .06f)))
+                    }
+                    NoticeRow(notice, { onOpen(notice.remoteId) }, embedded = true)
+                }
+            }
+        }
+    }
+    if (read.isNotEmpty()) {
+        val readId = "announcements:read"
+        val readExpanded = readId !in collapsedSections
+        FoldableSectionHeader("已读公告", "", readExpanded) { toggleSection(readId) }
+        if (readExpanded) {
+            read.forEach { notice -> NoticeRow(notice, onClick = { onOpen(notice.remoteId) }) }
+        }
+    }
+}
 
-    val sections = listOf(
-        Triple("assignments:upcoming", "即将截止", upcoming),
-        Triple("assignments:past", "已截止", past),
-        Triple("assignments:undated", "未设截止时间", undated),
+private data class AssignmentSection(
+    val id: String,
+    val title: String,
+    val items: List<AssignmentEntity>,
+    val history: Boolean = false,
+)
+
+private fun assignmentSections(assignments: List<AssignmentEntity>, now: Long): List<AssignmentSection> {
+    val soonCutoff = now + 7L * 24L * 60L * 60L * 1000L
+    val soon = mutableListOf<AssignmentEntity>()
+    val later = mutableListOf<AssignmentEntity>()
+    val undated = mutableListOf<AssignmentEntity>()
+    val history = mutableListOf<AssignmentEntity>()
+    for (assignment in assignments) {
+        val due = assignment.dueAtEpochMs
+        when {
+            assignmentCompleted(assignment, now) || (due != null && due < now) -> history += assignment
+            due == null -> undated += assignment
+            due <= soonCutoff -> soon += assignment
+            else -> later += assignment
+        }
+    }
+    return listOf(
+        AssignmentSection("assignments:soon", "7 天内截止", soon.sortedBy { it.dueAtEpochMs }),
+        AssignmentSection("assignments:later", "以后截止", later.sortedBy { it.dueAtEpochMs }),
+        AssignmentSection("assignments:undated", "未设截止时间", undated.sortedBy { it.title }),
+        AssignmentSection("assignments:history", "历史作业", history.sortedWith(
+            compareByDescending<AssignmentEntity> { it.dueAtEpochMs ?: Long.MIN_VALUE }.thenBy { it.title },
+        ), history = true),
     )
-    for ((id, title, items) in sections) {
+}
+
+@Composable
+private fun AssignmentList(
+    sections: List<AssignmentSection>,
+    now: Long,
+    collapsedSections: Collection<String>,
+    toggleSection: (String) -> Unit,
+    onOpen: (String) -> Unit,
+) {
+    for ((id, title, items, history) in sections) {
         if (items.isEmpty()) continue
         val expanded = id !in collapsedSections
-        FoldableSectionHeader(title, "${items.size} 项", expanded) { toggleSection(id) }
+        FoldableSectionHeader(title, if (history) "" else "${items.size} 项", expanded) { toggleSection(id) }
         if (expanded) {
-            items.forEach { AssignmentRow(it, now, onOpen) }
+            items.forEach { AssignmentRow(it, now, history = history, onOpen) }
         }
     }
 }
@@ -522,21 +519,31 @@ private fun FoldableSectionHeader(title: String, count: String, expanded: Boolea
 }
 
 @Composable
-private fun AssignmentRow(assignment: AssignmentEntity, nowEpochMs: Long, onOpen: (String) -> Unit) {
+private fun AssignmentRow(
+    assignment: AssignmentEntity,
+    nowEpochMs: Long,
+    history: Boolean,
+    onOpen: (String) -> Unit,
+) {
     val due = assignment.dueAtEpochMs
-    val upcoming = due != null && due >= nowEpochMs
+    val completed = assignmentCompleted(assignment, nowEpochMs)
+    val upcoming = !history && due != null && due >= nowEpochMs
+    val dotColor = if (history) {
+        if (completed) Color(0xFF22A06B) else Color(0xFFD14343)
+    } else null
     val deadline = when {
         due != null -> "${formatNoticeTime(due)} 截止 · ${assignmentDeadlineLabel(due, nowEpochMs)}"
         assignment.lockAtEpochMs != null -> "未设截止时间 · 锁定 ${formatNoticeTime(assignment.lockAtEpochMs)}"
         else -> "未设截止时间"
     }
     val meta = buildList {
-        add("Canvas")
+        if (history) add(if (completed) "已完成" else "超时未交")
         add(assignment.courseName)
         formatPoints(assignment.pointsPossible)?.let { add(it) }
-        assignmentSubmissionLabel(assignment)?.let { add(it) }
+        if (!history) assignmentSubmissionLabel(assignment)?.let { add(it) }
     }.joinToString(" · ")
     val description = buildString {
+        if (history) append(if (completed) "已完成，" else "超时未交，")
         append(assignment.title)
         append("，")
         append(assignment.courseName)
@@ -549,6 +556,9 @@ private fun AssignmentRow(assignment: AssignmentEntity, nowEpochMs: Long, onOpen
             .semantics { contentDescription = description },
         verticalAlignment = Alignment.Top,
     ) {
+        if (dotColor != null) {
+            Box(Modifier.padding(top = 7.dp, end = 8.dp).size(8.dp).background(dotColor, CircleShape))
+        }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(
                 meta,
@@ -585,8 +595,8 @@ internal fun AssignmentDetailPage(
     val now = remember(assignment.remoteId) { System.currentTimeMillis() }
     BackHandler(onBack = onClose)
     Column(
-        Modifier.fillMaxSize().background(scheme.background).safeDrawingPadding().verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         HyperChip("返回", icon = MiuixIcons.ChevronBackward, click = onClose)
@@ -661,8 +671,8 @@ internal fun NoticeDetailPage(
     var openFailed by remember { mutableStateOf(false) }
     BackHandler(onBack = onClose)
     Column(
-        Modifier.fillMaxSize().background(scheme.background).safeDrawingPadding().verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         HyperChip("返回", icon = MiuixIcons.ChevronBackward, click = onClose)

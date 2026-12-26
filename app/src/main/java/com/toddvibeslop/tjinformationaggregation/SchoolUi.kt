@@ -9,6 +9,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -26,9 +29,11 @@ import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 
 @Composable
 internal fun ProfilePage(compact: Boolean, onOpenSchool: () -> Unit) {
-    Column(Modifier.fillMaxSize().safeDrawingPadding()
-        .padding(top = if (compact) 64.dp else 140.dp, start = 24.dp, end = 24.dp)) {
-        ActionCard("学校信息管理", "管理学校登录、课表和考试导入", onClick = onOpenSchool)
+    Column(Modifier.fillMaxSize().statusBarsPadding()
+        .padding(top = if (compact) 64.dp else 140.dp, start = 16.dp, end = 16.dp)) {
+        SettingsSection("学校") {
+            ActionCard("学校信息管理", "教务登录、课表、考试与 Canvas", onClick = onOpenSchool)
+        }
     }
 }
 
@@ -44,59 +49,70 @@ internal fun SchoolManagementPage(
     onImportExam: () -> Unit,
     onUndoTimetable: () -> Unit,
     onUndoExams: () -> Unit,
+    onOpenCanvasSettings: () -> Unit,
     onSwitchAccount: () -> Unit,
 ) {
     BackHandler(onBack = onClose)
     var accountExpanded by rememberSaveable { mutableStateOf(false) }
     var confirmSwitch by rememberSaveable { mutableStateOf(false) }
     Column(
-        Modifier.fillMaxSize().background(scheme.background).safeDrawingPadding()
+        Modifier.fillMaxSize().background(scheme.background).statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(start = 24.dp, top = 12.dp, end = 24.dp, bottom = 24.dp),
+            .padding(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         HyperChip("返回", icon = MiuixIcons.ChevronBackward, click = onClose)
         Text(
             "学校信息管理",
             color = scheme.onSurface,
-            style = fonts.title3,
+            style = fonts.title1,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.padding(bottom = 4.dp),
         )
-        ActionCard(
-            title = "登录同济大学教务系统",
-            detail = "使用应用内网页完成登录；应用不读取密码、验证码或 Cookie。",
-            onClick = onLogin,
-        )
-        ActionCard(
-            title = if (timetable == null) "尚未导入课表" else "已导入课表",
-            detail = timetable?.let {
-                "${it.term.name} · ${it.courses.size} 门课程 · ${it.meetings.size} 条安排"
-            } ?: "登录后可在个人课表页只读导入当前学期。",
-            action = "导入课程",
-            onClick = onImportTimetable,
-        )
-        if (canUndoTimetable) {
+        SettingsSection("教务系统") {
             ActionCard(
-                title = "撤销课表导入",
-                detail = "恢复上一版课表；考试和其他账户的数据不受影响。",
-                onClick = onUndoTimetable,
+                title = "登录同济大学教务系统",
+                detail = "在应用内打开教务系统",
+                onClick = onLogin,
             )
-        }
-        ActionCard(
-            title = if (exams == null) "尚未导入考试" else "已导入考试",
-            detail = exams?.let {
-                "${it.term.name} · ${it.exams.size} 场有日期的考试" +
-                    if (it.examType.isNotBlank()) " · ${it.examType}" else ""
-            } ?: "只导入“考试时间”列中有结构化日期时间的考试。",
-            action = "导入考试",
-            onClick = onImportExam,
-        )
-        if (canUndoExams) {
             ActionCard(
-                title = "撤销考试导入",
-                detail = "恢复上一版考试；课表和其他账户的数据不受影响。",
-                onClick = onUndoExams,
+                title = if (timetable == null) "尚未导入课表" else "已导入课表",
+                detail = timetable?.let {
+                    "${it.term.name} · ${it.courses.size} 门课程 · ${it.meetings.size} 条安排"
+                } ?: "从个人课表导入本学期课程",
+                action = "导入课程",
+                onClick = onImportTimetable,
+            )
+            if (canUndoTimetable) {
+                ActionCard(
+                    title = "撤销课表导入",
+                    detail = "恢复上一版课表；考试和其他账户的数据不受影响。",
+                    onClick = onUndoTimetable,
+                )
+            }
+            ActionCard(
+                title = if (exams == null) "尚未导入考试" else "已导入考试",
+                detail = exams?.let {
+                    "${it.term.name} · ${it.exams.size} 场有日期的考试" +
+                        if (it.examType.isNotBlank()) " · ${it.examType}" else ""
+                } ?: "从考试安排导入考试日期和时间",
+                action = "导入考试",
+                onClick = onImportExam,
+            )
+            if (canUndoExams) {
+                ActionCard(
+                    title = "撤销考试导入",
+                    detail = "恢复上一版考试；课表和其他账户的数据不受影响。",
+                    onClick = onUndoExams,
+                )
+            }
+        }
+        SettingsSection("课程平台") {
+            ActionCard(
+                title = "Canvas 通知与令牌",
+                detail = "管理访问令牌和同步状态",
+                action = "管理",
+                onClick = onOpenCanvasSettings,
             )
         }
         HyperChip(if (accountExpanded) "收起账户管理" else "账户管理") {
@@ -133,10 +149,17 @@ private fun InfoCard(title: String, detail: String) {
 }
 
 @Composable
+private fun SettingsSection(label: String, content: @Composable ColumnScope.() -> Unit) {
+    Text(label, Modifier.padding(start = 16.dp, top = 6.dp), style = fonts.footnote1,
+        color = scheme.onSurfaceVariantSummary)
+    Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(20.dp))
+        .clip(RoundedCornerShape(20.dp)), content = content)
+}
+
+@Composable
 private fun ActionCard(title: String, detail: String, action: String? = null, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(24.dp))
-            .press(click = onClick).padding(18.dp),
+        Modifier.fillMaxWidth().press(click = onClick).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -147,6 +170,7 @@ private fun ActionCard(title: String, detail: String, action: String? = null, on
         if (action != null) {
             Text(action, color = scheme.onSurface, style = fonts.body2, fontWeight = FontWeight.Medium)
         }
+        Icon(MiuixIcons.ChevronForward, null, Modifier.size(16.dp), tint = scheme.onSurfaceVariantSummary)
     }
 }
 
@@ -158,7 +182,7 @@ internal fun ImportPreviewOverlay(
 ) {
     BackHandler(onBack = onCancel)
     Box(
-        Modifier.fillMaxSize().background(scheme.background).safeDrawingPadding()
+        Modifier.fillMaxSize().background(scheme.background).statusBarsPadding()
             .clickable(interactionSource = null, indication = null, onClick = {}),
         contentAlignment = Alignment.Center,
     ) {
@@ -249,7 +273,7 @@ internal fun ImportResultOverlay(state: ImportState, onDismiss: () -> Unit) {
     val success = state is ImportState.Completed
     BackHandler(onBack = onDismiss)
     Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = .25f)).safeDrawingPadding()
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = .25f)).systemBarsPadding()
             .clickable(interactionSource = null, indication = null, onClick = {}),
         contentAlignment = Alignment.Center,
     ) {
@@ -279,7 +303,7 @@ internal fun ImportResultOverlay(state: ImportState, onDismiss: () -> Unit) {
 @Composable
 internal fun ImportSubmittingOverlay() {
     Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = .25f)).safeDrawingPadding()
+        Modifier.fillMaxSize().background(Color.Black.copy(alpha = .25f)).systemBarsPadding()
             .clickable(interactionSource = null, indication = null, onClick = {}),
         contentAlignment = Alignment.Center,
     ) {
