@@ -71,6 +71,11 @@ import com.toddvibeslop.tjinformationaggregation.school.web.WebPurpose
 import com.toddvibeslop.tjinformationaggregation.notices.NoticeDetailPage
 import com.toddvibeslop.tjinformationaggregation.notices.AssignmentDetailPage
 import com.toddvibeslop.tjinformationaggregation.notices.NoticesPage
+import com.toddvibeslop.tjinformationaggregation.notices.DEVICE_SOURCE
+import com.toddvibeslop.tjinformationaggregation.notices.DEVICE_ACCOUNT
+import com.toddvibeslop.tjinformationaggregation.notices.data.NoticesDatabase
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import com.toddvibeslop.tjinformationaggregation.notices.NoticesUiState
 import com.toddvibeslop.tjinformationaggregation.notices.NoticesViewModel
 import com.toddvibeslop.tjinformationaggregation.notices.CanvasSettingsPage
@@ -174,8 +179,25 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>) {
         var schoolOpen by remember { mutableStateOf(false) }
         var canvasSettingsOpen by remember { mutableStateOf(false) }
         var settingsOpen by remember { mutableStateOf(false) }
+        val localDao = remember(noticesRequested) {
+            if (noticesRequested) NoticesDatabase.get(context).noticeDao() else null
+        }
+        val deviceNotices = remember(localDao) {
+            localDao?.observeNotices(DEVICE_SOURCE, DEVICE_ACCOUNT)
+        }?.collectAsState(initial = emptyList())?.value.orEmpty()
+        val scope = rememberCoroutineScope()
+        fun markRead(id: String, read: Boolean) {
+            if (deviceNotices.any { it.remoteId == id }) {
+                scope.launch {
+                    localDao?.setRead(DEVICE_SOURCE, DEVICE_ACCOUNT, id, read,
+                        if (read) System.currentTimeMillis() else null)
+                }
+            } else noticesViewModel?.markRead(id, read)
+        }
+        var site by remember { mutableStateOf<CampusLink?>(null) }
         var selectedNoticeId by remember { mutableStateOf<String?>(null) }
         val selectedNotice = noticesState.notices.firstOrNull { it.remoteId == selectedNoticeId }
+            ?: deviceNotices.firstOrNull { it.remoteId == selectedNoticeId }
         var selectedAssignmentId by remember { mutableStateOf<String?>(null) }
         val selectedAssignment = noticesState.assignments.firstOrNull { it.remoteId == selectedAssignmentId }
         LaunchedEffect(view, canvasSettingsOpen) {
@@ -199,7 +221,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>) {
         var subscriptionsOpen by remember { mutableStateOf(false) }
         var webTask by remember { mutableStateOf<WebPurpose?>(null) }
         val captureBackdrop = !(schoolOpen || canvasSettingsOpen || settingsOpen ||
-            selectedNoticeId != null || selectedAssignmentId != null || webTask != null ||
+            selectedNoticeId != null || selectedAssignmentId != null || site != null || webTask != null ||
             importState !is ImportState.Idle)
         Box(Modifier.fillMaxSize().background(scheme.background)) {
             CampusContent(
@@ -211,11 +233,13 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>) {
                 onOpenSchool = { schoolOpen = true },
                 onOpenSettings = { settingsOpen = true },
                 noticesState = noticesState,
+                deviceNotices = deviceNotices,
+                onOpenSite = { site = it },
                 onSyncNotices = { noticesViewModel?.syncNow() },
                 onMarkAllRead = { noticesViewModel?.markAllRead() },
                 onOpenNotice = { remoteId ->
                     selectedNoticeId = remoteId
-                    noticesViewModel?.markRead(remoteId, true)
+                    markRead(remoteId, true)
                 },
                 onOpenAssignment = { remoteId -> selectedAssignmentId = remoteId },
                 onOpenCanvasSettings = {
@@ -281,7 +305,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>) {
                 NoticeDetailPage(
                     notice = notice,
                     onClose = { selectedNoticeId = null },
-                    onToggleRead = { noticesViewModel?.markRead(notice.remoteId, !notice.isRead) },
+                    onToggleRead = { markRead(notice.remoteId, !notice.isRead) },
                 )
             }
             SecondaryDestination(selectedAssignment, "作业详情") { assignment ->
@@ -303,6 +327,9 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>) {
                     onDismiss = viewModel::dismissResult,
                 )
                 else -> Unit
+            }
+            SecondaryDestination(site, "校园服务") { link ->
+                SchoolWebScreen(WebPurpose.LOGIN, viewModel, onClose = { site = null }, site = link)
             }
             SecondaryDestination(webTask, "学校网页") { purpose ->
                 SchoolWebScreen(purpose, viewModel, onClose = { webTask = null })
@@ -355,6 +382,8 @@ private fun CampusContent(
     onOpenSchool: () -> Unit,
     onOpenSettings: () -> Unit,
     noticesState: NoticesUiState,
+    deviceNotices: List<com.toddvibeslop.tjinformationaggregation.notices.data.NoticeEntity>,
+    onOpenSite: (CampusLink) -> Unit,
     onSyncNotices: () -> Unit,
     onMarkAllRead: () -> Unit,
     onOpenNotice: (String) -> Unit,
@@ -409,6 +438,7 @@ private fun CampusContent(
                     Section.Notices -> NoticesPage(
                         compact = compact,
                         state = noticesState,
+                        deviceNotices = deviceNotices,
                         onSync = onSyncNotices,
                         onMarkAllRead = onMarkAllRead,
                         onOpenNotice = onOpenNotice,
@@ -417,10 +447,10 @@ private fun CampusContent(
                         onInitialize = onInitializeNotices,
                         onDismissMessage = onDismissNoticeMessage,
                     )
-                    Section.More -> Placeholder(Section.entries[index], compact)
+                    Section.More -> CampusDirectory(compact, onOpenSite)
                     Section.Profile -> ProfilePage(compact, onOpenSchool = onOpenSchool)
                 }
-                if (section != Section.Notices) CampusHeader(
+                if (section == Section.Schedule) CampusHeader(
                     section, compact, weeks, menu != null,
                     homeWeek = display?.homeWeek ?: 1, badge = display?.badge.orEmpty(),
                     examWeeks = display?.examWeeks ?: IntRange.EMPTY, showWeek = display != null,

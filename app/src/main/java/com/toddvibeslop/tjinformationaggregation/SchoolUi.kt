@@ -27,16 +27,6 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 
 @Composable
-internal fun ProfilePage(compact: Boolean, onOpenSchool: () -> Unit) {
-    Column(Modifier.fillMaxSize().statusBarsPadding()
-        .padding(top = if (compact) 64.dp else 140.dp, start = 16.dp, end = 16.dp)) {
-        SettingsSection("学校") {
-            ActionCard("学校信息管理", "教务登录、课表、考试与 Canvas", onClick = onOpenSchool)
-        }
-    }
-}
-
-@Composable
 internal fun SchoolManagementPage(
     onClose: () -> Unit,
     timetable: TimetableSnapshot?,
@@ -134,7 +124,7 @@ private fun InfoCard(title: String, detail: String) {
 }
 
 @Composable
-private fun SettingsSection(label: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsSection(label: String, content: @Composable ColumnScope.() -> Unit) {
     Text(label, Modifier.padding(start = 16.dp, top = 6.dp), style = fonts.footnote1,
         color = scheme.onSurfaceVariantSummary)
     Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(20.dp))
@@ -142,12 +132,16 @@ private fun SettingsSection(label: String, content: @Composable ColumnScope.() -
 }
 
 @Composable
-private fun ActionCard(title: String, detail: String, action: String? = null, onClick: () -> Unit) {
+internal fun ActionCard(
+    title: String, detail: String, action: String? = null,
+    thumbnail: (@Composable () -> Unit)? = null, onClick: () -> Unit,
+) {
     Row(
         Modifier.fillMaxWidth().press(click = onClick).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        thumbnail?.invoke()
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(title, color = scheme.onSurface, style = fonts.body1, fontWeight = FontWeight.Medium)
             Text(detail, color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)

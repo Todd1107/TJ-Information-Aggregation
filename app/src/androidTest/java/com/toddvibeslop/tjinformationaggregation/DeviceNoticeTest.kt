@@ -1,0 +1,42 @@
+package com.toddvibeslop.tjinformationaggregation
+
+import android.app.Notification
+import androidx.room.Room
+import androidx.test.platform.app.InstrumentationRegistry
+import com.toddvibeslop.tjinformationaggregation.notices.*
+import com.toddvibeslop.tjinformationaggregation.notices.data.NoticesDatabase
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DeviceNoticeTest {
+    @Test fun testNotificationsPreserveReadStateAndSeparateSources() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val database = Room.inMemoryDatabaseBuilder(context, NoticesDatabase::class.java).build()
+        try {
+            val message = Notification.Builder(context, "test")
+                .setContentTitle("测试课程")
+                .setContentText("摘要")
+                .setStyle(Notification.BigTextStyle().bigText("测试通知正文"))
+                .build()
+            val first = requireNotNull(deviceNotice(PushSource.Learning, message, 100L))
+            val second = requireNotNull(deviceNotice(PushSource.Zhidao, message, 200L))
+            val dao = database.noticeDao()
+            saveDeviceNotice(database, first)
+            dao.setRead(DEVICE_SOURCE, DEVICE_ACCOUNT, first.remoteId, true, 150L)
+            saveDeviceNotice(database, first.copy(postedAtEpochMs = 300L))
+            saveDeviceNotice(database, second)
+            val entries = dao.listNotices(DEVICE_SOURCE, DEVICE_ACCOUNT)
+            assertEquals(2, entries.size)
+            assertEquals("测试通知正文", entries.first().body)
+            assertEquals("知到", entries.first().courseName)
+            assertTrue(entries.last().isRead)
+            message.flags = message.flags or Notification.FLAG_GROUP_SUMMARY
+            assertNull(deviceNotice(PushSource.Learning, message, 400L))
+        } finally {
+            database.close()
+        }
+    }
+}

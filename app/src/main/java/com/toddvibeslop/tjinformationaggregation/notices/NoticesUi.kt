@@ -30,9 +30,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.selected
+import com.toddvibeslop.tjinformationaggregation.Motion
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalContext
+import com.toddvibeslop.tjinformationaggregation.openCourseApp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -75,6 +83,7 @@ internal fun formatNoticeTime(epochMs: Long): String =
 internal fun NoticesPage(
     compact: Boolean,
     state: NoticesUiState,
+    deviceNotices: List<NoticeEntity>,
     onSync: () -> Unit,
     onMarkAllRead: () -> Unit,
     onOpenNotice: (String) -> Unit,
@@ -84,6 +93,7 @@ internal fun NoticesPage(
     onDismissMessage: () -> Unit,
 ) {
     LaunchedEffect(Unit) { onInitialize() }
+    var selectedSource by rememberSaveable { mutableStateOf<String?>(null) }
     var showAssignments by rememberSaveable { mutableStateOf(true) }
     var collapsedSections by rememberSaveable {
         mutableStateOf(arrayListOf("announcements:read", "assignments:history"))
@@ -110,6 +120,48 @@ internal fun NoticesPage(
         }
     }
     ScrollableScreen("通知", compact, bottom = 112.dp) {
+        val sources = PushSource.entries
+        val options = listOf(null, *sources.toTypedArray())
+        val position by animateFloatAsState(
+            options.indexOfFirst { it?.packageName == selectedSource }.coerceAtLeast(0).toFloat(),
+            Motion.paging, label = "通知来源高亮",
+        )
+        val shade = scheme.onSurface
+        val dark = isSystemInDarkTheme()
+        Box(Modifier.fillMaxWidth().height(52.dp).background(scheme.surfaceContainer, CircleShape)
+            .padding(4.dp).selectableGroup()) {
+            Box(Modifier.fillMaxWidth(1f / options.size).fillMaxHeight()
+                .graphicsLayer { translationX = size.width * position }
+                .background(shade.copy(alpha = if (dark) .15f else .075f), CircleShape))
+            Row(Modifier.fillMaxSize()) {
+                options.forEach { source ->
+                    val active = selectedSource == source?.packageName
+                    val unread = if (source == null) unreadNoticeCount else deviceNotices.count {
+                        it.courseId == source.packageName && !it.isRead
+                    }
+                    val name = source?.label ?: "Canvas"
+                    Box(Modifier.weight(1f).fillMaxHeight()
+                        .semantics { role = Role.Tab; selected = active }
+                        .press { selectedSource = source?.packageName }, contentAlignment = Alignment.Center) {
+                        Text(if (unread > 0) "$name $unread" else name, style = fonts.body2,
+                            color = shade, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1)
+                    }
+                }
+            }
+        }
+        val source = sources.firstOrNull { it.packageName == selectedSource }
+        if (source != null) {
+            val context = LocalContext.current
+            val messages = deviceNotices.filter { it.courseId == source.packageName }
+            val listening = hasNotificationAccess(context) && pushSettings(context).getBoolean(source.packageName, false)
+            if (messages.isEmpty()) {
+                NoticeInfoCard("暂无${source.label}通知", if (listening) "新推送会显示在这里。" else "在「我的」开启通知监听并授予系统通知访问权限。")
+            } else {
+                messages.forEach { item -> NoticeRow(item, { onOpenNotice(item.remoteId) }) }
+            }
+            return@ScrollableScreen
+        }
         if (state.loading) {
             Box(Modifier.fillMaxWidth().padding(vertical = 72.dp), contentAlignment = Alignment.Center) {
                 InfiniteProgressIndicator(size = 26.dp)
@@ -650,7 +702,7 @@ internal fun AssignmentDetailPage(
         }
         if (openFailed) {
             Text(
-                "无法打开系统浏览器，请检查是否有可用的浏览器。",
+                "无法打开对应应用，请检查是否已安装。",
                 color = scheme.onSurfaceVariantSummary,
                 style = fonts.footnote1,
             )
@@ -666,8 +718,10 @@ internal fun NoticeDetailPage(
     onToggleRead: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val device = notice.sourceId == DEVICE_SOURCE
     var openFailed by remember { mutableStateOf(false) }
-    SecondaryScreen("公告详情", onClose, horizontal = 16.dp, compactTitle = true) {
+    SecondaryScreen(if (device) "通知详情" else "公告详情", onClose, horizontal = 16.dp, compactTitle = true) {
         Text(
             notice.title,
             color = scheme.onSurface,
@@ -675,7 +729,7 @@ internal fun NoticeDetailPage(
             fontWeight = FontWeight.Medium,
         )
         Text(
-            "Canvas · ${notice.courseName}" +
+            (if (device) notice.courseName else "Canvas · ${notice.courseName}") +
                 (notice.author?.let { " · $it" } ?: ""),
             color = scheme.onSurfaceVariantSummary,
             style = fonts.footnote1,
@@ -686,23 +740,24 @@ internal fun NoticeDetailPage(
             style = fonts.footnote1,
         )
         Text(
-            notice.body.ifBlank { "该公告没有正文，请打开原文查看。" },
+            notice.body.ifBlank { if (device) "请在原应用查看完整消息。" else "该公告没有正文，请打开原文查看。" },
             color = scheme.onSurface,
             style = fonts.body1,
         )
-        Text(
+        if (!device) Text(
             "附件和完整排版请打开原文查看。",
             color = scheme.onSurfaceVariantSummary,
             style = fonts.footnote1,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             HyperChip(
-                label = "打开原文",
+                label = if (device) "打开${notice.courseName}" else "打开原文",
                 action = ChipAction.Primary,
-                enabled = CanvasUrlPolicy.isAllowedWebUrl(notice.originalUrl),
+                enabled = device || CanvasUrlPolicy.isAllowedWebUrl(notice.originalUrl),
                 click = {
                     openFailed = false
-                    runCatching { uriHandler.openUri(notice.originalUrl) }
+                    if (device) openFailed = !openCourseApp(context, notice.courseId)
+                    else runCatching { uriHandler.openUri(notice.originalUrl) }
                         .onFailure { openFailed = true }
                 },
             )

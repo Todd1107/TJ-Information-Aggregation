@@ -65,16 +65,24 @@ private val readinessJson = Json { ignoreUnknownKeys = true }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun SchoolWebScreen(
+internal fun SchoolWebScreen(
     purpose: WebPurpose,
     viewModel: SchoolViewModel,
     onClose: () -> Unit,
+    site: com.toddvibeslop.tjinformationaggregation.CampusLink? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val initialUrl = when (purpose) {
+    val initialUrl = site?.url ?: when (purpose) {
         WebPurpose.EXAM -> TongjiSchoolConfig.EXAM_URL
         WebPurpose.TIMETABLE -> TongjiSchoolConfig.TIMETABLE_URL
         WebPurpose.LOGIN -> TongjiSchoolConfig.LOGIN_URL
+    }
+    fun allowed(url: String): Boolean {
+        if (site == null) return SchoolWebPolicy.isAllowedNavigation(url)
+        val uri = Uri.parse(url)
+        val host = uri.host.orEmpty()
+        return uri.scheme == "https" && uri.userInfo == null && uri.port in listOf(-1, 443) &&
+            (host == "tongji.edu.cn" || host.endsWith(".tongji.edu.cn"))
     }
     val expectedExtractionUrl = when (purpose.kind) {
         ImportKind.TIMETABLE -> TongjiSchoolConfig.TIMETABLE_URL
@@ -128,13 +136,13 @@ fun SchoolWebScreen(
                     blockNavigation(view, url, true)
 
                 private fun blockNavigation(view: WebView, url: String, isGet: Boolean): Boolean {
-                    if (isGet) {
+                    if (isGet && site == null) {
                         SchoolWebPolicy.upgradeSchoolRedirect(url)?.let {
                             view.loadUrl(it)
                             return true
                         }
                     }
-                    if (SchoolWebPolicy.isAllowedNavigation(url)) return false
+                    if (allowed(url)) return false
                     ready = false
                     loadFailed = true
                     val destination = Uri.parse(url)
@@ -145,7 +153,7 @@ fun SchoolWebScreen(
                 }
 
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                    if (!SchoolWebPolicy.isAllowedNavigation(url)) {
+                    if (!allowed(url)) {
                         view.stopLoading()
                         ready = false
                         status = "已阻止离开学校白名单页面。"
@@ -158,13 +166,13 @@ fun SchoolWebScreen(
                 }
 
                 override fun onPageFinished(view: WebView, url: String) {
-                    if (loadFailed || !SchoolWebPolicy.isAllowedNavigation(url)) return
+                    if (loadFailed || !allowed(url)) return
                     updateCurrentPage(url)
                 }
 
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                     val differentPage = SchoolWebPolicy.normalizedUrl(url) != currentUrl
-                    if (!loadFailed && differentPage && SchoolWebPolicy.isAllowedNavigation(url)) {
+                    if (!loadFailed && differentPage && allowed(url)) {
                         updateCurrentPage(url)
                     }
                 }
@@ -285,7 +293,7 @@ fun SchoolWebScreen(
                     when (purpose) {
                         WebPurpose.TIMETABLE -> "导入课程"
                         WebPurpose.EXAM -> "导入考试"
-                        WebPurpose.LOGIN -> "学校登录"
+                        WebPurpose.LOGIN -> site?.title ?: "学校登录"
                     },
                     color = scheme.onSurface, style = fonts.title3, fontWeight = FontWeight.Medium,
                     maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
