@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,7 +72,8 @@ private class TokenEditorState {
 @Composable
 internal fun CanvasSettingsPage(
     state: NoticesUiState,
-    onConnect: (String) -> Unit,
+    onConnect: (String, Boolean?) -> Unit,
+    onOpenSubscriptions: () -> Unit,
     onSync: () -> Unit,
     onRemoveCredential: () -> Unit,
     onDismissMessage: () -> Unit,
@@ -79,6 +81,9 @@ internal fun CanvasSettingsPage(
 ) {
     val context = LocalContext.current
     val editor = remember { TokenEditorState() }
+    LaunchedEffect(state.syncing, state.needsLegacyChoice) {
+        if (!state.syncing && !state.needsLegacyChoice) editor.token = ""
+    }
     val requiresReauth = state.syncState?.requiresReauth == true
     val connectedLabel = when {
         !state.connected -> "未连接"
@@ -115,14 +120,17 @@ internal fun CanvasSettingsPage(
                 )
             }
         }
+        HyperChip("检查公告和日历订阅", click = onOpenSubscriptions)
         CanvasTokenCard(
             editor = editor,
+            needsLegacyChoice = state.needsLegacyChoice,
+            onDismissMessage = onDismissMessage,
             syncing = state.syncing,
             connected = state.connected,
             onConnect = onConnect,
             onRemoveCredential = onRemoveCredential,
         )
-        state.message?.let { message ->
+        if (!state.needsLegacyChoice) state.message?.let { message ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(message, Modifier.weight(1f), color = scheme.onSurface, style = fonts.footnote1)
                 HyperChip("知道了", click = onDismissMessage)
@@ -152,9 +160,11 @@ internal fun CanvasSettingsPage(
 @Composable
 private fun CanvasTokenCard(
     editor: TokenEditorState,
+    needsLegacyChoice: Boolean,
+    onDismissMessage: () -> Unit,
     syncing: Boolean,
     connected: Boolean,
-    onConnect: (String) -> Unit,
+    onConnect: (String, Boolean?) -> Unit,
     onRemoveCredential: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -165,6 +175,21 @@ private fun CanvasTokenCard(
         Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(24.dp)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (needsLegacyChoice) {
+            Text("旧版未记录账号身份。新令牌属于同一账号时，沿用已读和手动完成记录。切换账号会清除原账号的本地缓存。",
+                color = scheme.onSurface, style = fonts.body2)
+            HyperChip("同一账号，保留记录", action = ChipAction.Primary, enabled = !syncing) {
+                onConnect(editor.token.trim(), true)
+            }
+            HyperChip("切换账号并清除旧缓存", action = ChipAction.Destructive, enabled = !syncing) {
+                onConnect(editor.token.trim(), false)
+            }
+            HyperChip("取消", enabled = !syncing) {
+                editor.token = ""
+                onDismissMessage()
+            }
+            return@Column
+        }
         TokenInputField(editor)
         Text(
             "在 Canvas 生成并复制令牌，返回后核对并验证。",
@@ -203,8 +228,7 @@ private fun CanvasTokenCard(
                 val submitted = editor.token.trim()
                 if (submitted.isNotEmpty()) {
                     editor.clipboardMessage = null
-                    onConnect(submitted)
-                    editor.token = ""
+                    onConnect(submitted, null)
                 }
             },
         )

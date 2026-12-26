@@ -30,7 +30,7 @@ interface NoticesRepository {
     val courseCount: Flow<Int>
 
     suspend fun initialize()
-    suspend fun connect(rawToken: String): CanvasSyncOutcome
+    suspend fun connect(rawToken: String, reuseLegacy: Boolean? = null): CanvasSyncOutcome
     suspend fun syncNow(): CanvasSyncOutcome
     suspend fun removeCredential()
     suspend fun markRead(remoteId: String, read: Boolean)
@@ -75,27 +75,37 @@ class CanvasNoticesRepository(
         }
     }
 
-    override suspend fun connect(rawToken: String): CanvasSyncOutcome = mutex.withLock {
+    override suspend fun connect(rawToken: String, reuseLegacy: Boolean?): CanvasSyncOutcome = mutex.withLock {
         val token = rawToken.trim()
         if (token.isEmpty() || token.length > 4_096) {
             return@withLock CanvasSyncOutcome(false, "请输入有效的 Canvas 访问令牌")
         }
         val nowMs = now()
+        val existing = credentialStore.load()
+        val userId = when (val identity = client.fetchIdentity(token)) {
+            is CanvasApiResult.Success -> identity.value
+            is CanvasApiResult.Failure -> return@withLock failureOutcome(identity.category)
+        }
+        val sameAccount = if (existing == null) false else {
+            existing.matchesAccount(userId, token, reuseLegacy) ?: return@withLock CanvasSyncOutcome(
+                false, "旧版记录未绑定账号。请确认新令牌是否属于原账号。", needsLegacyChoice = true,
+            )
+        }
         val coursesResult = client.fetchCourses(token)
         val courses = when (coursesResult) {
             is CanvasApiResult.Failure -> return@withLock failureOutcome(coursesResult.category)
             is CanvasApiResult.Success -> coursesResult.value
         }
-        val existing = credentialStore.load()
-        val accountKey = if (existing?.token == token) existing.accountKey else UUID.randomUUID().toString()
+        val accountKey = if (sameAccount) requireNotNull(existing).accountKey else UUID.randomUUID().toString()
         try {
-            credentialStore.save(CanvasCredential(token = token, accountKey = accountKey))
+            credentialStore.save(CanvasCredential(token = token, accountKey = accountKey, userId = userId))
         } catch (_: Exception) {
             return@withLock CanvasSyncOutcome(false, "无法安全保存访问令牌，请重试")
         }
         _accountKey.value = accountKey
-        if (existing != null && existing.accountKey != accountKey) {
-            deleteAccountData(existing.accountKey)
+        if (existing != null && existing.accountKey != accountKey) deleteAccountData(existing.accountKey)
+        dao.syncState(CANVAS_SOURCE_ID, accountKey)?.let {
+            dao.upsertSyncState(it.copy(requiresReauth = false, cooldownUntilEpochMs = null))
         }
         performSync(
             accountKey = accountKey,
@@ -112,13 +122,26 @@ class CanvasNoticesRepository(
         if (_accountKey.value != credential.accountKey) _accountKey.value = credential.accountKey
         val nowMs = now()
         val state = dao.syncState(CANVAS_SOURCE_ID, credential.accountKey)
-        if (state?.requiresReauth == true) {
-            return@withLock CanvasSyncOutcome(false, "需要重新输入 Canvas 访问令牌")
-        }
         val cooldown = state?.cooldownUntilEpochMs
         if (cooldown != null && nowMs < cooldown) {
             val seconds = ((cooldown - nowMs + 999L) / 1000L).coerceAtLeast(1L)
             return@withLock CanvasSyncOutcome(false, "请稍后再试（约 $seconds 秒）")
+        }
+        if (state?.requiresReauth == true || credential.userId == null) {
+            when (val identity = client.fetchIdentity(credential.token)) {
+                is CanvasApiResult.Failure -> {
+                    val previous = state ?: NoticeSyncEntity(CANVAS_SOURCE_ID, credential.accountKey)
+                    val message = recordFailure(credential.accountKey, previous, nowMs, identity.category, identity.retryAfterSeconds)
+                    return@withLock CanvasSyncOutcome(false, message)
+                }
+                is CanvasApiResult.Success -> {
+                    if (credential.userId != null && credential.userId != identity.value) {
+                        return@withLock CanvasSyncOutcome(false, "Canvas 账号与本机记录不一致，请重新验证")
+                    }
+                    if (credential.userId == null) credentialStore.save(credential.copy(userId = identity.value))
+                    if (state?.requiresReauth == true) dao.upsertSyncState(state.copy(requiresReauth = false))
+                }
+            }
         }
         performSync(
             accountKey = credential.accountKey,
@@ -324,7 +347,7 @@ class CanvasNoticesRepository(
                 lastErrorMessage = message,
                 consecutiveFailures = failures,
                 cooldownUntilEpochMs = cooldown,
-                requiresReauth = previous.requiresReauth || category == CanvasErrorCategory.AUTH,
+                requiresReauth = category == CanvasErrorCategory.AUTH,
             ),
         )
         return message
@@ -335,7 +358,7 @@ class CanvasNoticesRepository(
 
     private fun failureMessage(category: CanvasErrorCategory): String = when (category) {
         CanvasErrorCategory.AUTH -> "访问令牌无效或已过期，请重新输入"
-        CanvasErrorCategory.FORBIDDEN -> "Canvas 拒绝访问，可能缺少公告权限"
+        CanvasErrorCategory.FORBIDDEN -> "Canvas 拒绝访问此资源，请检查课程权限"
         CanvasErrorCategory.RATE_LIMIT -> "Canvas 请求过于频繁，请稍后再试"
         CanvasErrorCategory.NETWORK -> "无法连接 Canvas，请检查网络后重试"
         CanvasErrorCategory.SERVER -> "Canvas 服务暂时不可用，请稍后重试"

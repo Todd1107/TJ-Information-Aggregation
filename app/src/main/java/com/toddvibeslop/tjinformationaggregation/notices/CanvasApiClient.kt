@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 
 data class CanvasHttpResponse(
     val statusCode: Int,
@@ -23,6 +24,7 @@ data class CanvasHttpResponse(
     val linkHeader: String? = null,
     val retryAfterHeader: String? = null,
     val contentType: String? = null,
+    val authenticateHeader: String? = null,
 )
 
 interface CanvasHttpTransport {
@@ -87,6 +89,20 @@ class CanvasApiClient(
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+
+    private val identityUrl = "${CanvasUrlPolicy.ORIGIN}/api/v1/users/self"
+
+    suspend fun fetchIdentity(token: String): CanvasApiResult<String> {
+        val response = when (val result = request(token, identityUrl)) {
+            is CanvasApiResult.Failure -> return result
+            is CanvasApiResult.Success -> result.value
+        }
+        val id = if (isJson(response.contentType)) {
+            runCatching { json.decodeFromString<UserDto>(response.body).id?.content }.getOrNull()
+        } else null
+        return if (id.isNullOrBlank() || !id.all { it in '0'..'9' }) CanvasApiResult.Failure(CanvasErrorCategory.FORMAT)
+        else CanvasApiResult.Success(id)
+    }
 
     suspend fun fetchCourses(token: String): CanvasApiResult<List<CanvasCourse>> {
         val initial = "${CanvasUrlPolicy.ORIGIN}/api/v1/courses" +
@@ -250,7 +266,16 @@ class CanvasApiClient(
         }
         return when (response.statusCode) {
             200 -> CanvasApiResult.Success(response)
-            401 -> CanvasApiResult.Failure(CanvasErrorCategory.AUTH)
+            401 -> when {
+                url == identityUrl -> CanvasApiResult.Failure(
+                    if (response.authenticateHeader.isNullOrBlank()) CanvasErrorCategory.FORBIDDEN
+                    else CanvasErrorCategory.AUTH,
+                )
+                else -> when (val identity = fetchIdentity(token)) {
+                    is CanvasApiResult.Success -> CanvasApiResult.Failure(CanvasErrorCategory.FORBIDDEN)
+                    is CanvasApiResult.Failure -> identity
+                }
+            }
             403 -> CanvasApiResult.Failure(CanvasErrorCategory.FORBIDDEN)
             429 -> CanvasApiResult.Failure(
                 CanvasErrorCategory.RATE_LIMIT,
@@ -358,6 +383,9 @@ class CanvasApiClient(
         val query = runCatching { URI(url).rawQuery }.getOrNull().orEmpty()
         return query.split('&').any { it.substringBefore('=').equals("access_token", ignoreCase = true) }
     }
+
+    @Serializable
+    private data class UserDto(val id: JsonPrimitive? = null)
 
     @Serializable
     private data class CourseDto(

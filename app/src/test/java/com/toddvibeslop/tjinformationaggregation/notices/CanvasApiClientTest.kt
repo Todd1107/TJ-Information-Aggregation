@@ -1,6 +1,7 @@
 package com.toddvibeslop.tjinformationaggregation.notices
 
 import java.time.Instant
+import com.toddvibeslop.tjinformationaggregation.notices.data.CanvasCredential
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -99,7 +100,7 @@ class CanvasApiClientTest {
     }
 
     @Test fun authAndRateLimitResponsesBecomeTypedFailures() = runTest {
-        val auth = CanvasApiClient(FakeTransport { _, _ -> CanvasHttpResponse(401, "") }).fetchCourses("bad")
+        val auth = CanvasApiClient(FakeTransport { _, _ -> CanvasHttpResponse(401, "", authenticateHeader = "Bearer") }).fetchCourses("bad")
         assertEquals(CanvasErrorCategory.AUTH, (auth as CanvasApiResult.Failure).category)
 
         val fixedNow = 1_000_000L
@@ -110,6 +111,27 @@ class CanvasApiClientTest {
         val failure = limited as CanvasApiResult.Failure
         assertEquals(CanvasErrorCategory.RATE_LIMIT, failure.category)
         assertEquals(120L, failure.retryAfterSeconds)
+    }
+
+    @Test fun tokenRotationKeepsOnlyTheVerifiedAccountPartition() {
+        val saved = CanvasCredential("old", "partition", userId = "12")
+        assertEquals(true, saved.matchesAccount("12", "new", null))
+        assertEquals(false, saved.matchesAccount("13", "new", true))
+        val legacy = saved.copy(userId = null)
+        assertNull(legacy.matchesAccount("12", "new", null))
+        assertEquals(true, legacy.matchesAccount("12", "new", true))
+        assertEquals(false, legacy.matchesAccount("12", "new", false))
+        assertEquals(true, legacy.matchesAccount("12", "old", null))
+    }
+
+    @Test fun permissionFailureDoesNotInvalidateAnAuthenticatedAccount() = runTest {
+        val client = CanvasApiClient(FakeTransport { url, _ ->
+            if (url.endsWith("/users/self")) jsonResponse("""{"id":"12"}""")
+            else CanvasHttpResponse(401, "", authenticateHeader = "Bearer")
+        })
+        assertEquals(CanvasErrorCategory.FORBIDDEN, (client.fetchCourses("valid") as CanvasApiResult.Failure).category)
+        val denied = CanvasApiClient(FakeTransport { _, _ -> CanvasHttpResponse(401, "") })
+        assertEquals(CanvasErrorCategory.FORBIDDEN, (denied.fetchCourses("valid") as CanvasApiResult.Failure).category)
     }
 
     @Test fun untrustedNextLinkIsRejectedWithoutSendingToken() = runTest {

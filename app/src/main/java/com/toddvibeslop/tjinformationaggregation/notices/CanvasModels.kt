@@ -69,6 +69,7 @@ data class CanvasSyncOutcome(
     val assignmentCount: Int = 0,
     val newAssignmentCount: Int = 0,
     val updatedAssignmentCount: Int = 0,
+    val needsLegacyChoice: Boolean = false,
 )
 
 object CanvasSyncPolicy {

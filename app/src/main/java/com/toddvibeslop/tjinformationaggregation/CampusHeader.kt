@@ -1,9 +1,8 @@
 package com.toddvibeslop.tjinformationaggregation
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -235,7 +234,10 @@ internal fun ScheduleMenu(
         val mainHeight = if (displayMenu) rowHeight + viewHeight + 17.dp else rowHeight * 3 + 18.dp
         val subHeight = viewHeight + rowHeight * 2 + 17.dp
         val subTop = rowHeight + 7.dp
-        val initialSubHeight = with(density) { (viewHeight + 16.dp).roundToPx() }
+        val collapsedHeight = viewHeight + 16.dp
+        val expandedHeight by animateDpAsState(if (choosingView) subHeight else collapsedHeight,
+            Motion.settle(), label = "视图菜单高度")
+        val arrowAngle by animateFloatAsState(if (choosingView) -90f else 0f, Motion.settle(), label = "视图箭头")
         val height = minOf(maxHeight, if (displayMenu) subTop + subHeight else mainHeight)
         val center = with(density) { androidx.compose.ui.geometry.Offset(
             (12.dp + maxWidth - width / 2).toPx(), (top + mainHeight / 2).toPx()) }
@@ -254,7 +256,7 @@ internal fun ScheduleMenu(
             transformOrigin = TransformOrigin(.5f, mainHeight.toPx() / (2f * size.height.coerceAtLeast(1f)))
             alpha = Motion.reveal(p, 0f, .45f)
         }.semantics { paneTitle = if (choosingView) "视图" else if (displayMenu) "显示选项" else "更多" }) {
-            val viewRow: @Composable (Boolean) -> Unit = { expanded ->
+            val viewRow: @Composable () -> Unit = {
                 MenuRow(label = "视图", ink = scheme.onSurface, height = viewHeight,
                     subtitle = when (courseView) {
                         CourseView.Overview -> "选择视图"
@@ -262,10 +264,10 @@ internal fun ScheduleMenu(
                         CourseView.Week -> "周视图"
                     },
                     rowModifier = Modifier.fillMaxWidth().press(click = {
-                        if (!closing) choosingView = !expanded
+                        if (!closing) choosingView = !choosingView
                     })) {
                     Icon(MiuixIcons.ChevronForward, null, Modifier.size(18.dp)
-                        .rotate(if (expanded) -90f else 0f), tint = scheme.onSurfaceVariantSummary)
+                        .rotate(arrowAngle), tint = scheme.onSurfaceVariantSummary)
                 }
             }
             MenuPanel(layer, Modifier.fillMaxWidth().height(mainHeight), shape, shade, dark) {
@@ -280,23 +282,17 @@ internal fun ScheduleMenu(
                     val checked = courseView == CourseView.Overview
                     MenuChoice(ScheduleMenuAction.Overview, checked, overviewAvailable,
                         rowHeight, selectedInk, select)
-                    MenuDivider()
-                    // Keep the original row visible until the new panel covers it.
-                    Box(if (choosingView) Modifier.clearAndSetSemantics {} else Modifier) {
-                        viewRow(false)
+                    if (!choosingView && expandedHeight <= collapsedHeight) {
+                        MenuDivider()
+                        viewRow()
                     }
                 }
             }
-            AnimatedVisibility(
-                visible = choosingView,
-                modifier = Modifier.offset(y = subTop).fillMaxWidth(),
-                enter = expandVertically(Motion.settle(), expandFrom = Alignment.Top,
-                    initialHeight = { initialSubHeight.coerceAtMost(it) }),
-                exit = shrinkVertically(Motion.release(), shrinkTowards = Alignment.Top,
-                    targetHeight = { initialSubHeight.coerceAtMost(it) }),
-            ) {
-                MenuPanel(layer, Modifier.fillMaxWidth().height(subHeight), shape, shade, dark) {
-                    viewRow(true)
+            if (displayMenu && (choosingView || expandedHeight > collapsedHeight)) {
+                val panelHeight = expandedHeight.coerceIn(collapsedHeight, subHeight)
+                MenuPanel(layer, Modifier.offset(y = subTop).fillMaxWidth().height(panelHeight),
+                    shape, shade, dark) {
+                    viewRow()
                     MenuDivider()
                     MenuChoice(ScheduleMenuAction.Week, courseView == CourseView.Week, true,
                         rowHeight, selectedInk, select)

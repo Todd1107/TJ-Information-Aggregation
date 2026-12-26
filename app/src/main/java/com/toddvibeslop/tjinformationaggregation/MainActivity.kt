@@ -74,6 +74,7 @@ import com.toddvibeslop.tjinformationaggregation.notices.NoticesPage
 import com.toddvibeslop.tjinformationaggregation.notices.NoticesUiState
 import com.toddvibeslop.tjinformationaggregation.notices.NoticesViewModel
 import com.toddvibeslop.tjinformationaggregation.notices.CanvasSettingsPage
+import com.toddvibeslop.tjinformationaggregation.notices.CanvasSubscriptionsPage
 import java.time.LocalDate
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -195,6 +196,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>) {
         }
         val display = (schedule as? ScheduleStartup.Ready)?.display
         ReportDrawnWhen { schedule is ScheduleStartup.Ready }
+        var subscriptionsOpen by remember { mutableStateOf(false) }
         var webTask by remember { mutableStateOf<WebPurpose?>(null) }
         val captureBackdrop = !(schoolOpen || canvasSettingsOpen || settingsOpen ||
             selectedNoticeId != null || selectedAssignmentId != null || webTask != null ||
@@ -253,12 +255,16 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>) {
             SecondaryPage(visible = canvasSettingsOpen) {
                 CanvasSettingsPage(
                     state = noticesState,
-                    onConnect = { noticesViewModel?.connect(it) },
+                    onConnect = { token, reuse -> noticesViewModel?.connect(token, reuse) },
+                    onOpenSubscriptions = { subscriptionsOpen = true },
                     onSync = { noticesViewModel?.syncNow() },
                     onRemoveCredential = { noticesViewModel?.removeCredential() },
                     onDismissMessage = { noticesViewModel?.dismissMessage() },
                     onClose = { canvasSettingsOpen = false },
                 )
+            }
+            SecondaryPage(visible = subscriptionsOpen) {
+                CanvasSubscriptionsPage(onClose = { subscriptionsOpen = false })
             }
             SecondaryPage(visible = settingsOpen) {
                 CalendarSettings(hasCalendar, onImported = {

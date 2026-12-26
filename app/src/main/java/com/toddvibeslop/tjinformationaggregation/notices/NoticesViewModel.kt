@@ -25,6 +25,7 @@ data class NoticesUiState(
     val courseCount: Int = 0,
     val syncing: Boolean = false,
     val message: String? = null,
+    val needsLegacyChoice: Boolean = false,
 )
 
 class NoticesViewModel(
@@ -33,6 +34,7 @@ class NoticesViewModel(
     private val loading = MutableStateFlow(true)
     private val syncing = MutableStateFlow(false)
     private val message = MutableStateFlow<String?>(null)
+    private val legacyChoice = MutableStateFlow(false)
 
     private data class CoreState(
         val connected: Boolean,
@@ -52,8 +54,8 @@ class NoticesViewModel(
         CoreState(accountKey != null, notices, assignments, syncState, courseCount)
     }
 
-    val state: StateFlow<NoticesUiState> = combine(core, loading, syncing, message) {
-            coreState, isLoading, isSyncing, currentMessage ->
+    val state: StateFlow<NoticesUiState> = combine(core, loading, syncing, message, legacyChoice) {
+            coreState, isLoading, isSyncing, currentMessage, needsChoice ->
         NoticesUiState(
             loading = isLoading,
             connected = coreState.connected,
@@ -63,6 +65,7 @@ class NoticesViewModel(
             courseCount = coreState.courseCount,
             syncing = isSyncing,
             message = currentMessage,
+            needsLegacyChoice = needsChoice,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, NoticesUiState())
 
@@ -78,13 +81,14 @@ class NoticesViewModel(
         }
     }
 
-    fun connect(rawToken: String) {
+    fun connect(rawToken: String, reuseLegacy: Boolean? = null) {
         if (syncing.value) return
         message.value = null
         syncing.value = true
         viewModelScope.launch {
-            val outcome = runCatching { repository.connect(rawToken) }
+            val outcome = runCatching { repository.connect(rawToken, reuseLegacy) }
                 .getOrElse { CanvasSyncOutcome(false, "无法保存或验证访问令牌，请重试") }
+            legacyChoice.value = outcome.needsLegacyChoice
             message.value = outcome.message
             syncing.value = false
         }
@@ -133,6 +137,7 @@ class NoticesViewModel(
     }
 
     fun dismissMessage() {
+        legacyChoice.value = false
         message.value = null
     }
 

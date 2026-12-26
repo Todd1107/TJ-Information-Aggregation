@@ -40,7 +40,7 @@ class NoticesViewModelTest {
             initialized += 1
         }
 
-        override suspend fun connect(rawToken: String): CanvasSyncOutcome {
+        override suspend fun connect(rawToken: String, reuseLegacy: Boolean?): CanvasSyncOutcome {
             connectCalls += 1
             accountKey.value = "account"
             return connectOutcome
@@ -141,7 +141,7 @@ class NoticesViewModelTest {
                 throw IllegalStateException("initialize failed")
             }
 
-            override suspend fun connect(rawToken: String): CanvasSyncOutcome =
+            override suspend fun connect(rawToken: String, reuseLegacy: Boolean?): CanvasSyncOutcome =
                 CanvasSyncOutcome(true, "已连接")
 
             override suspend fun syncNow(): CanvasSyncOutcome =
@@ -173,7 +173,7 @@ class NoticesViewModelTest {
 
             override suspend fun initialize() {}
 
-            override suspend fun connect(rawToken: String): CanvasSyncOutcome {
+            override suspend fun connect(rawToken: String, reuseLegacy: Boolean?): CanvasSyncOutcome {
                 throw IllegalStateException("connect failed")
             }
 

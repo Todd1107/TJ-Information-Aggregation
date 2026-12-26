@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.File
+import android.util.AtomicFile
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -21,7 +22,15 @@ import kotlinx.serialization.json.Json
 data class CanvasCredential(
     val token: String,
     val accountKey: String,
-)
+    val userId: String? = null,
+) {
+    /** An unbound legacy partition needs an explicit choice before a different token can use it. */
+    fun matchesAccount(newUserId: String, newToken: String, reuseLegacy: Boolean?): Boolean? = when {
+        userId != null -> userId == newUserId
+        token == newToken -> true
+        else -> reuseLegacy
+    }
+}
 
 /**
  * Stores the user-supplied Canvas access token as AES-GCM ciphertext in noBackupFilesDir.
@@ -29,6 +38,7 @@ data class CanvasCredential(
  */
 class CanvasCredentialStore(context: Context) {
     private val file = File(context.noBackupFilesDir, "canvas_credential.v1")
+    private val atomicFile = AtomicFile(file)
     private val mutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -42,7 +52,7 @@ class CanvasCredentialStore(context: Context) {
 
     suspend fun clear() = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (file.exists()) file.delete()
+            atomicFile.delete()
             runCatching {
                 val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
                 if (store.containsAlias(ALIAS)) store.deleteEntry(ALIAS)
@@ -53,7 +63,7 @@ class CanvasCredentialStore(context: Context) {
     private fun readLocked(): CanvasCredential? {
         if (!file.exists()) return null
         return runCatching {
-            val bytes = file.readBytes()
+            val bytes = atomicFile.readFully()
             require(bytes.size > HEADER_SIZE + 16)
             require(bytes[0].toInt() == FORMAT_VERSION)
             val ivLength = bytes[1].toInt() and 0xFF
@@ -81,7 +91,14 @@ class CanvasCredentialStore(context: Context) {
         iv.copyInto(bytes, 2)
         ciphertext.copyInto(bytes, 2 + iv.size)
         file.parentFile?.mkdirs()
-        file.writeBytes(bytes)
+        val output = atomicFile.startWrite()
+        try {
+            output.write(bytes)
+            atomicFile.finishWrite(output)
+        } catch (error: Exception) {
+            atomicFile.failWrite(output)
+            throw error
+        }
     }
 
     private fun existingKey(): SecretKey? = runCatching {

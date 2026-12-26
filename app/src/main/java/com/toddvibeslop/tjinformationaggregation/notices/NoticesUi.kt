@@ -185,7 +185,6 @@ private fun CanvasStatusCard(state: NoticesUiState, onSync: () -> Unit, onUpdate
         Spacer(Modifier.weight(1f))
         if (requiresReauth) {
             HyperChip("更新令牌", action = ChipAction.Primary, click = onUpdateToken)
-            return@Row
         }
         Box(
             Modifier.size(44.dp).press(enabled = !state.syncing, click = onSync)
