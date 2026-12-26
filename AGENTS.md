@@ -9,6 +9,8 @@
 - 应用包名为 com.toddvibeslop.tjinformationaggregation。入口为 [MainActivity.kt](app/src/main/java/com/toddvibeslop/tjinformationaggregation/MainActivity.kt)。同目录下的 school 负责教务导入，notices 负责通知、订阅与提醒，CampusDirectory.kt 和 CampusFavorites.kt 负责校园入口。
 - 应用图标采用原创矢量绘制，轮廓参考[同济大学四平路校区正门](https://caup.tongji.edu.cn/cgdjw/12/63/c19808a266851/page.htm)。
 
+公开版采用独立发布签名。发布时构建 :app:assembleRelease，使用本机保存的聚·济发布密钥签名，校验包名、版本、签名和 SHA-256。证书 SHA-256 为 4906a73275d278221ff26b627d1cf430469820ce70f8a17198b4eebeab490299。密钥和口令保留在仓库外。项目原创代码采用 Apache License 2.0，发布依赖的声明见 THIRD_PARTY_NOTICES.md。
+
 Windows 下使用 PowerShell 运行以下命令。调试包用于开发验证，路径为 app/build/outputs/apk/debug/app-debug.apk。
 
 ```powershell

@@ -1,10 +1,14 @@
 # 聚·济
 
+> **项目处于初步开发阶段。** 目前提供 Alpha 预览版，功能和界面仍在调整。学校网页或课程平台更新后，导入和同步可能暂时失效。
+
 **把同济的课表、作业和校园通知放在一起。**
 
 聚·济是一款面向同济大学学生的 Android 应用。上课前查教室，课后看还有哪些作业要交，选课时翻出教务公告，都可以从这里开始。
 
-目前处于 **alpha-0.4.3** 预览阶段，支持 Android 10 及以上版本。
+[下载 alpha-0.4.3 安装包](https://github.com/Todd1107/TJ-Information-Aggregation/releases/download/alpha-0.4.3/JuJi-alpha-0.4.3.apk) · 支持 Android 10 及以上版本。
+
+首次从本地调试版切换到公开版时，签名不同，需要先卸载调试版。卸载会清除本机课表、通知缓存、个人标记和登录状态。
 
 ## 上课和考试
 
@@ -58,3 +62,7 @@
 构建和测试使用 [Gradle](https://github.com/gradle/gradle)、[Foojay Toolchains](https://github.com/gradle/foojay-toolchains)、[KSP](https://github.com/google/ksp)、[JUnit 4](https://github.com/junit-team/junit4) 和 [AndroidX Test](https://github.com/android/android-test)。
 
 学校登录的开发文档引用了 [AppAuth Android](https://github.com/openid/AppAuth-Android) 的认证流程说明。
+
+## 许可证
+
+聚·济原创代码版权所有 © 2026 Todd1107，采用 [Apache License 2.0](LICENSE)。第三方组件及相关声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
