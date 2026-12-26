@@ -1,6 +1,12 @@
 package com.toddvibeslop.tjinformationaggregation.notices
 
 import android.webkit.*
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.*
@@ -20,7 +26,24 @@ import com.toddvibeslop.tjinformationaggregation.*
 import com.toddvibeslop.tjinformationaggregation.school.web.SchoolWebPolicy
 import kotlinx.coroutines.*
 
+private fun connectivity(manager: ConnectivityManager) = callbackFlow {
+    fun report() {
+        val caps = manager.getNetworkCapabilities(manager.activeNetwork)
+        trySend(caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true)
+    }
+    val callback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) = report()
+        override fun onLost(network: Network) = report()
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) = report()
+    }
+    manager.registerDefaultNetworkCallback(callback)
+    report()
+    awaitClose { manager.unregisterNetworkCallback(callback) }
+}.distinctUntilChanged()
+
 internal class OneStatus {
+    var retryOnReconnect = false
+    var online = false
     var status by mutableStateOf("")
     var refresh by mutableStateOf(false)
     var last by mutableLongStateOf(0L)
@@ -35,10 +58,30 @@ internal fun OneRefresh(actions: NoticeActions, showCard: Boolean) {
 
     val visible = lifecycle == Lifecycle.State.RESUMED && actions.visible
     if (!showCard) LaunchedEffect(visible) {
-        if (visible && prefs.contains("account") && System.currentTimeMillis() - prefs.getLong("attempt", 0L) >= 1800000L && actions.channel == null) {
-            state.refresh = true
+        if (!visible) {
+            state.refresh = false
+            return@LaunchedEffect
         }
-        if (!visible) state.refresh = false
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        var offline = false
+        connectivity(manager).collect { online ->
+            state.online = online
+            val due = prefs.contains("account") && System.currentTimeMillis() - state.last >= 1800000L
+            if (!online) {
+                offline = true
+                if ((state.refresh || due) && state.status != "需要登录") {
+                    state.retryOnReconnect = true
+                    state.status = "等待网络连接"
+                    state.refresh = false
+                }
+            } else {
+                val retry = offline && state.retryOnReconnect
+                if ((due || retry) && actions.channel == null && state.status != "需要登录") {
+                    state.refresh = true
+                }
+                offline = false
+            }
+        }
     }
     if (showCard) {
         Row(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(20.dp))
@@ -55,7 +98,13 @@ internal fun OneRefresh(actions: NoticeActions, showCard: Boolean) {
                 state.status = ""
                 actions.onSchool(null)
             }
-            Box(Modifier.size(44.dp).press(enabled = !state.refresh) { state.refresh = true }, contentAlignment = Alignment.Center) {
+            Box(Modifier.size(44.dp).press(enabled = !state.refresh) {
+                if (state.online) state.refresh = true
+                else {
+                    state.status = "等待网络连接"
+                    state.retryOnReconnect = true
+                }
+            }, contentAlignment = Alignment.Center) {
                 if (state.refresh) InfiniteProgressIndicator(size = 18.dp)
                 else Icon(Icons.Filled.Refresh, "刷新教务公告", Modifier.size(22.dp), tint = scheme.onSurface)
             }
@@ -93,6 +142,7 @@ internal fun OneRefresh(actions: NoticeActions, showCard: Boolean) {
                 }
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                     if (request.isForMainFrame) {
+                        state.retryOnReconnect = true
                         state.status = "更新失败，点此重试"
                         state.refresh = false
                     }
@@ -108,7 +158,8 @@ internal fun OneRefresh(actions: NoticeActions, showCard: Boolean) {
         }
     }
     LaunchedEffect(web) {
-        prefs.edit().putLong("attempt", System.currentTimeMillis()).apply()
+        state.retryOnReconnect = false
+        state.status = ""
         web.loadUrl(ONE_URL)
         state.status = try {
             val result = withTimeout(20000) { readOneAnnouncements(web, null) }
@@ -116,6 +167,7 @@ internal fun OneRefresh(actions: NoticeActions, showCard: Boolean) {
             actions.onUpdated()
             if (result.startsWith("已更新")) "" else result
         } catch (_: TimeoutCancellationException) {
+            state.retryOnReconnect = true
             "页面加载超时，点此重试"
         } catch (cancelled: CancellationException) {
             throw cancelled

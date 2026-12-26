@@ -32,7 +32,8 @@ internal fun hasNotificationAccess(context: Context): Boolean =
     )
 
 class CourseNotificationListener : NotificationListenerService() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+    private val activeKeys = mutableMapOf<String, String>()
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -41,6 +42,7 @@ class CourseNotificationListener : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        activeKeys.clear()
         activeActions.clear()
         connected = false
         super.onListenerDisconnected()
@@ -50,8 +52,10 @@ class CourseNotificationListener : NotificationListenerService() {
         val source = PushSource.entries.firstOrNull { it.packageName == sbn.packageName } ?: return
         if (!hasNotificationAccess(this) || !pushSettings(this).getBoolean(source.packageName, false)) return
         val base = deviceNotice(source, sbn.notification, sbn.postTime) ?: return
-        val item = base.copy(remoteId = CanvasHtml.sha256(sbn.key + ":" + sbn.postTime + ":" + base.contentHash))
-        sbn.notification.contentIntent?.let { activeActions[item.remoteId] = it }
+        val id = activeKeys.getOrPut(sbn.key) { CanvasHtml.sha256(sbn.key + ":" + sbn.postTime) }
+        val item = base.copy(remoteId = id)
+        val action = sbn.notification.contentIntent
+        if (action == null) activeActions.remove(id) else activeActions[id] = action
         scope.launch {
             if (hasNotificationAccess(applicationContext) && pushSettings(applicationContext).getBoolean(source.packageName, false)) {
                 saveDeviceNotice(NoticesDatabase.get(applicationContext), item)
@@ -60,13 +64,12 @@ class CourseNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        val source = PushSource.entries.firstOrNull { it.packageName == sbn.packageName } ?: return
-        val item = deviceNotice(source, sbn.notification, sbn.postTime) ?: return
-        activeActions.remove(CanvasHtml.sha256(sbn.key + ":" + sbn.postTime + ":" + item.contentHash))
+        activeKeys.remove(sbn.key)?.let { activeActions.remove(it) }
     }
 
     override fun onDestroy() {
         connected = false
+        activeKeys.clear()
         activeActions.clear()
         scope.cancel()
         super.onDestroy()
@@ -97,9 +100,15 @@ internal suspend fun saveDeviceNotice(database: NoticesDatabase, item: NoticeEnt
         val dao = database.noticeDao()
         val legacy = dao.findNotice(DEVICE_SOURCE, DEVICE_ACCOUNT, item.contentHash)
         if (legacy?.postedAtEpochMs == item.postedAtEpochMs) return@withTransaction
-        if (dao.findNotice(DEVICE_SOURCE, DEVICE_ACCOUNT, item.remoteId) == null) {
-            dao.upsertNotices(listOf(item))
-        }
+        val prior = dao.findNotice(DEVICE_SOURCE, DEVICE_ACCOUNT, item.remoteId)
+        if (prior?.contentHash == item.contentHash) return@withTransaction
+        val updated = if (prior == null) item else item.copy(
+            firstSeenAtEpochMs = prior.firstSeenAtEpochMs,
+            createdAtEpochMs = prior.createdAtEpochMs,
+            isRead = prior.isRead,
+            readAtEpochMs = prior.readAtEpochMs,
+        )
+        dao.upsertNotices(listOf(updated))
     }
 }
 
@@ -107,7 +116,8 @@ internal suspend fun saveDeviceNotice(database: NoticesDatabase, item: NoticeEnt
 private val activeActions = java.util.concurrent.ConcurrentHashMap<String, android.app.PendingIntent>()
 
 internal fun openDeviceNotice(context: Context, item: NoticeEntity): Boolean {
-    val action = activeActions[item.remoteId]
+    val action = activeActions[item.remoteId].takeIf { hasNotificationAccess(context) &&
+        pushSettings(context).getBoolean(item.courseId, false) }
     if (action != null && runCatching { action.send() }.isSuccess) return true
     return com.toddvibeslop.tjinformationaggregation.openCourseApp(context, item.courseId)
 }

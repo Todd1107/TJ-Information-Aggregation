@@ -4,6 +4,51 @@ import com.toddvibeslop.tjinformationaggregation.notices.data.AssignmentEntity
 import com.toddvibeslop.tjinformationaggregation.notices.data.CANVAS_SOURCE_ID
 
 object AssignmentMerge {
+    private val schoolZone = java.time.ZoneId.of("Asia/Shanghai")
+
+    private fun day(time: Long) = java.time.Instant.ofEpochMilli(time).atZone(schoolZone).toLocalDate()
+
+    fun mergeCalendar(
+        accountKey: String,
+        incoming: List<CanvasIncomingAssignment>,
+        existing: List<AssignmentEntity>,
+        nowEpochMs: Long,
+    ): List<AssignmentEntity> {
+        val byId = existing.groupBy { it.remoteId.substringAfter(':') }
+        val resolved = incoming.map { item ->
+            val original = byId[item.remoteId.substringAfter(':')]?.singleOrNull()
+            if (item.courseId == "calendar" && original != null) {
+                item.copy(remoteId = original.remoteId, courseId = original.courseId,
+                    courseName = original.courseName, originalUrl = original.originalUrl)
+            } else item
+        }
+        val old = existing.associateBy { it.remoteId }
+        return merge(accountKey, resolved, existing, nowEpochMs).assignments.map { item ->
+            val original = old[item.remoteId] ?: return@map item
+            val oldDue = original.dueAtEpochMs
+            val newDue = item.dueAtEpochMs
+            val dateOnly = item.submissionTypes == "date_only"
+            val keepExact = dateOnly && oldDue != null && newDue != null &&
+                original.submissionTypes != "date_only" && day(oldDue) == day(newDue) &&
+                (oldDue != newDue || original.submissionState != null || original.submissionTypes.isNotBlank())
+            // Calendar events carry no submission status. Only a date-only event may inherit a time.
+            original.copy(
+                title = item.title,
+                dueAtEpochMs = if (keepExact) oldDue else newDue,
+                submissionTypes = when {
+                    keepExact -> original.submissionTypes
+                    dateOnly -> "date_only"
+                    original.submissionTypes == "date_only" -> ""
+                    else -> original.submissionTypes
+                },
+                description = item.description.ifBlank { original.description },
+                contentHash = item.contentHash,
+                fetchedAtEpochMs = nowEpochMs,
+                locallyCompleted = original.locallyCompleted && newDue == null,
+            )
+        }
+    }
+
     data class Result(
         val assignments: List<AssignmentEntity>,
         val newCount: Int,

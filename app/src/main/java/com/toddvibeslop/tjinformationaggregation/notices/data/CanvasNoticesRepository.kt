@@ -191,7 +191,11 @@ class CanvasNoticesRepository(
         val report = buildString {
             append("公告订阅 $successful/${feeds.total} 门 · 日历 ")
             append(calendar?.let { "作业 ${it.size} 项" } ?: "刷新失败")
-            if (missing > 0) append("\n$missing 门未找到订阅入口")
+            if (missing > 0) {
+                append("\n$missing 门未找到订阅入口")
+                if (feeds.missingNames.isNotEmpty()) append(" · " + feeds.missingNames.joinToString("、"))
+                else append(" · 重新检查课程可查看名称")
+            }
             if (failures > 0) append("\n$failures 门读取失败 · ${failedCourses.joinToString("、")}")
         }
         database.withTransaction {
@@ -199,36 +203,8 @@ class CanvasNoticesRepository(
             val merge = NoticeMerge.merge(key, announcements.distinctBy { it.remoteId }, oldNotices, nowMs)
             if (merge.notices.isNotEmpty()) dao.upsertNotices(merge.notices)
             if (calendar != null) {
-                val old = dao.listAssignments(CANVAS_SOURCE_ID, key).associateBy { it.remoteId }
-                val byId = old.values.groupBy { it.remoteId.substringAfter(':') }
-                val resolved = calendar.map { item ->
-                    val original = byId[item.remoteId.substringAfter(':')]?.singleOrNull()
-                    if (item.courseId == "calendar" && original != null) {
-                        item.copy(remoteId = original.remoteId, courseName = original.courseName,
-                            courseId = original.courseId, originalUrl = original.originalUrl)
-                    } else item
-                }
-                val updated = AssignmentMerge.merge(key, resolved, old.values.toList(), nowMs).assignments.map { item ->
-                    // The calendar does not provide submission status. Keep the API and local fields.
-                    old[item.remoteId]?.let { original ->
-                        original.copy(
-                            dueAtEpochMs = original.dueAtEpochMs?.takeIf { originalDue ->
-                                val zone = java.time.ZoneId.of("Asia/Shanghai")
-                                java.time.Instant.ofEpochMilli(originalDue).atZone(zone).toLocalDate() ==
-                                    java.time.Instant.ofEpochMilli(requireNotNull(item.dueAtEpochMs)).atZone(zone).toLocalDate()
-                            } ?: item.dueAtEpochMs,
-                            submissionTypes = when {
-                                original.submissionState != null -> original.submissionTypes
-                                item.submissionTypes == "date_only" && original.dueAtEpochMs != item.dueAtEpochMs &&
-                                    original.dueAtEpochMs != null && original.submissionTypes != "date_only" &&
-                                    original.dueAtEpochMs / 86400000L == item.dueAtEpochMs!! / 86400000L -> original.submissionTypes
-                                else -> item.submissionTypes
-                            },
-                            description = item.description.ifBlank { original.description },
-                            fetchedAtEpochMs = nowMs,
-                        )
-                    } ?: item
-                }
+                val old = dao.listAssignments(CANVAS_SOURCE_ID, key)
+                val updated = AssignmentMerge.mergeCalendar(key, calendar, old, nowMs)
                 if (updated.isNotEmpty()) dao.upsertAssignments(updated)
             }
             dao.upsertSyncState(previous.copy(
@@ -310,7 +286,9 @@ class CanvasNoticesRepository(
             if (assignment.accountKey != _accountKey.value || assignment.sourceId != CANVAS_SOURCE_ID) {
                 return@withLock false
             }
-            dao.setAssignmentCompletion(CANVAS_SOURCE_ID, assignment.accountKey, assignment.remoteId, completed) == 1
+            val saved = dao.setAssignmentCompletion(CANVAS_SOURCE_ID, assignment.accountKey, assignment.remoteId, completed) == 1
+            if (saved) Reminders.refresh(context)
+            saved
         }
 
     private suspend fun performSync(

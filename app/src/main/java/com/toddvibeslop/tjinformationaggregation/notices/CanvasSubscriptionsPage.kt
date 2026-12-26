@@ -109,6 +109,7 @@ internal fun CanvasSubscriptionsPage(onClose: () -> Unit, onSubscribe: (CanvasFe
                                     val before = previous?.courses.orEmpty().map { it.courseId }.toSet()
                                     val after = feeds.courses.map { it.courseId }.toSet()
                                     status = "公告 ${after.size}/${feeds.total} 门 · 新增 ${(after - before).size} · 未发现 ${(before - after).size}"
+                                    if (feeds.missingNames.isNotEmpty()) status += "\n" + feeds.missingNames.joinToString("、")
                                 }
                             }
                         }
@@ -314,7 +315,9 @@ private val discoveryScript = """
             }
             if (!found.length) { state.jujiStatus = '未找到公告订阅，请确认课程权限'; return; }
             const id = String(window.ENV?.current_user_id || '');
-            state.jujiFeeds = JSON.stringify({calendar, courses:found, total:courses.length,
+            const covered = new Set(found.map(c => c.courseId));
+            const missingNames = courses.filter(c => !covered.has(c.courseId)).map(c => c.name);
+            state.jujiFeeds = JSON.stringify({calendar, courses:found, total:courses.length, missingNames,
                 userId: /^\d+$/.test(id) ? id : null});
             state.jujiStatus = '完成';
         };

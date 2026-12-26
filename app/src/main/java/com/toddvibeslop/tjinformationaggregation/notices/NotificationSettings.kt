@@ -25,9 +25,13 @@ internal fun NotificationSettings(
     var allowed by remember { mutableStateOf(Reminders.allowed(context)) }
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         allowed = granted
-        scope.launch { Reminders.refresh(context) }
+        scope.launch { Reminders.refresh(context, suppressPast = granted) }
     }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { allowed = Reminders.allowed(context) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val granted = Reminders.allowed(context)
+        if (allowed != granted) scope.launch { Reminders.refresh(context, suppressPast = granted) }
+        allowed = granted
+    }
     SecondaryScreen("通知管理", onClose) {
         SettingsSection("同步状态") {
             val sync = state.syncState
@@ -50,7 +54,7 @@ internal fun NotificationSettings(
                 enabled = active
                 prefs.edit().putBoolean("enabled", active).apply()
                 if (active && !allowed && Build.VERSION.SDK_INT >= 33) request.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                scope.launch { Reminders.refresh(context) }
+                scope.launch { Reminders.refresh(context, suppressPast = active) }
             }, "通知提醒", summary = "仅提醒新公告和即将截止的作业")
             ActionCard("系统通知权限", if (allowed) "已授权" else "未授权") {
                 context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
@@ -65,7 +69,7 @@ internal fun NotificationSettings(
                     SuperSwitch(checked, {
                         checked = it
                         prefs.edit().putBoolean(key, it).apply()
-                        scope.launch { Reminders.refresh(context) }
+                        scope.launch { Reminders.refresh(context, suppressPast = key.startsWith("lead")) }
                     }, label)
                 }
             }

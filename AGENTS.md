@@ -4,7 +4,7 @@
 
 ## 项目与构建
 
-- 当前基线为 alpha-0.4.2，versionCode 27。版本以 [app/build.gradle.kts](app/build.gradle.kts) 为准。预览版使用 alpha-主版本.次版本.修订号，每次分发递增 versionCode。
+- 当前基线为 alpha-0.4.3，versionCode 28。版本以 [app/build.gradle.kts](app/build.gradle.kts) 为准。预览版使用 alpha-主版本.次版本.修订号，每次分发递增 versionCode。
 - 使用 Kotlin、Jetpack Compose、Miuix 0.8.8、Room 和应用内 WebView。Android Studio 打开仓库根目录，使用 JDK 25、Android SDK 37 和项目自带的 Gradle Wrapper。最低系统版本为 Android 10。
 - 应用包名为 com.toddvibeslop.tjinformationaggregation。入口为 [MainActivity.kt](app/src/main/java/com/toddvibeslop/tjinformationaggregation/MainActivity.kt)。同目录下的 school 负责教务导入，notices 负责通知、订阅与提醒，CampusDirectory.kt 和 CampusFavorites.kt 负责校园入口。
 - 应用图标采用原创矢量绘制，轮廓参考[同济大学四平路校区正门](https://caup.tongji.edu.cn/cgdjw/12/63/c19808a266851/page.htm)。
@@ -36,7 +36,7 @@ adb shell am instrument -w com.toddvibeslop.tjinformationaggregation.test/androi
 ### 通知与提醒
 
 - 四栏顺序固定为 Canvas、学习通、知到、教务公告。教务公告仅从 1 系统工作台进入通知公告列表。打开应用时静默刷新，自动刷新间隔至少 30 分钟。网页可能恢复到上次打开的考试页，先回工作台。用标题和发布日期生成本地标识，保留置顶和最近 30 天的条目。原文由用户主动打开。
-- Canvas 支持 RSS、iCal 和个人访问令牌。订阅支持手动刷新和每 6 小时的系统任务。检查订阅时先预览课程变动，确认后同步。单课失败应保留已有数据。日历只有日期时避免将推算的时刻当作精确截止时间。
+- Canvas 支持 RSS、iCal 和个人访问令牌。订阅支持手动刷新和每 6 小时的系统任务。检查订阅时先预览课程变动，确认后同步。单课失败应保留已有数据。日历只给日期时保留同日已知的精确时间。新精确时间优先，改期后重排提醒。仅日期的作业不安排小时级提醒。
 - 令牌用 Android Keystore 管理的 AES-GCM 密钥加密，保存在私有 noBackupFilesDir。只在用户主动添加令牌时尝试从剪贴板填入，需手动验证。当前没有自动续期。遇到 401 时先复核身份。同账号更换令牌保留已读、收藏和本地完成状态。
 - 学习通和知到只读取用户开启的应用实际推送的消息。系统通知访问权限与发送通知权限分别处理。用户未授权时仍可查看缓存。提醒由用户主动开启，默认提前 24 小时和 2 小时提醒作业截止，夜间免打扰为 23:00 至次日 08:00。
 - Room 数据按来源、账户和远端编号定位。迁移需保留现有数据。作业完成和公告已读是独立状态。历史通知默认折叠。禁止将学号、令牌、订阅地址、Cookie、真实网页转储或私人调试记录写入仓库或日志。
@@ -47,9 +47,9 @@ adb shell am instrument -w com.toddvibeslop.tjinformationaggregation.test/androi
 
 ## 验收与交接
 
-当前基线通过 73 项单元测试和 3 项 Android 设备测试。实机确认统一认证、课表导入、1 系统公告同步、缓存恢复、已读和收藏、常用入口持久化。此次设备上 Canvas 公告订阅覆盖 8/11 门课，1 系统同步 14 条公告，其中 5 条置顶。数量仅代表测试时的数据。
+当前基线通过 77 项单元测试和 4 项 Android 设备测试。实机确认统一认证、课表导入、1 系统公告同步、缓存恢复、已读和收藏、常用入口持久化。此次设备上 Canvas 公告订阅覆盖 8/11 门课，1 系统同步 14 条公告，其中 5 条置顶。数量仅代表测试时的数据。
 
-后续验收应区分合成消息、真实推送、手动触发和自然调度。第三方真实推送及原通知跳转、系统提醒实际送达、自然定时任务和跨账户切换仍待验证。
+真机已验证测试提醒送达，点击系统通知进入 Canvas 作业页。第三方真实推送及原通知跳转、锁屏自然定时任务和跨账户切换仍待验证。
 
 - [通知与常用入口实施单](docs/notification-iteration.md) · [通知同步与真机记录](docs/notification-sync.md)
 - [学校登录和课表导入](docs/school-import.md) · [教务网页配置](docs/school-profile.md)

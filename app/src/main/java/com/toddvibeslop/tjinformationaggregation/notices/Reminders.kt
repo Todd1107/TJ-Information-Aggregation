@@ -18,8 +18,9 @@ internal object Reminders {
     private const val JOB = 6150
     private const val HOUR = 3600000L
     fun settings(context: Context) = context.getSharedPreferences("reminders", Context.MODE_PRIVATE)
-    fun allowed(context: Context) = Build.VERSION.SDK_INT < 33 ||
-        context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    fun allowed(context: Context) = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled() &&
+        (Build.VERSION.SDK_INT < 33 ||
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
 
     fun clear(context: Context, key: String) {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -38,7 +39,34 @@ internal object Reminders {
         return day.atTime(8, 0).atZone(at.zone).toInstant().toEpochMilli()
     }
 
-    suspend fun refresh(context: Context, key: String? = null, baseline: Boolean = false) =
+    internal fun reminderTimes(due: Long, leads: List<Int>, quiet: Boolean): List<Long> {
+        val deadline = Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault())
+        return leads.map { hours ->
+            val time = due - hours * HOUR
+            when {
+                !quiet -> time
+                quietEnd(time) < due -> quietEnd(time)
+                else -> {
+                    val day = if (deadline.hour < 8) deadline.toLocalDate().minusDays(1) else deadline.toLocalDate()
+                    day.atTime(22, 55).atZone(deadline.zone).toInstant().toEpochMilli()
+                }
+            }
+        }.distinct().sorted()
+    }
+
+    internal data class DeadlinePlan(val tag: String, val passed: Long?, val next: Long)
+
+    internal fun deadlinePlan(item: AssignmentEntity, now: Long, leads: List<Int>, quiet: Boolean): DeadlinePlan? {
+        val due = item.dueAtEpochMs ?: return null
+        if (due <= now || item.submissionTypes == "date_only" || leads.isEmpty() ||
+            item.completedByCanvas(now) || item.locallyCompleted) return null
+        val tag = "${item.accountKey}/${item.sourceId}/due/${CanvasHtml.sha256(item.remoteId)}/$due"
+        val times = reminderTimes(due, leads, quiet)
+        return DeadlinePlan(tag, times.lastOrNull { it <= now }, times.firstOrNull { it > now } ?: due)
+    }
+
+    suspend fun refresh(context: Context, key: String? = null, baseline: Boolean = false,
+                        fromJob: Boolean = false, suppressPast: Boolean = false) =
         withContext(Dispatchers.IO) {
             mutex.withLock {
                 val prefs = settings(context)
@@ -51,6 +79,7 @@ internal object Reminders {
                 val morning = if (quiet) quietEnd(now) else now
                 var next = Long.MAX_VALUE
                 val active = mutableSetOf<String>()
+                val cancel = mutableSetOf<String>()
                 val changes = prefs.edit()
                 for (source in listOf(CANVAS_SOURCE_ID, ONE_SOURCE_ID)) {
                     for (account in dao.accounts(source)) {
@@ -59,9 +88,14 @@ internal object Reminders {
                         val notices = dao.listNotices(source, account)
                         val newest = notices.maxOfOrNull { it.firstSeenAtEpochMs } ?: 0L
                         val cutoff = prefs.getLong(prefix + "seen", newest)
-                        val fresh = notices.filter { !it.isRead && it.firstSeenAtEpochMs > cutoff && it.postedAtEpochMs >= now - 30L * 86400000L }
+                        val fresh = notices.filter {
+                            !it.isRead && it.firstSeenAtEpochMs > cutoff && it.postedAtEpochMs >= now - 30L * 86400000L
+                        }
                         val tag = prefix + "news"
-                        if (!enabled || !prefs.getBoolean(source, true)) manager.cancel(tag, 1)
+                        if (!enabled || !prefs.getBoolean(source, true) || notices.none { !it.isRead }) {
+                            manager.cancel(tag, 1)
+                            changes.remove(tag + "count")
+                        }
                         if (enabled && prefs.getBoolean(source, true) && fresh.isNotEmpty() &&
                             !(baseline && account == key)) {
                             if (morning > now) {
@@ -83,40 +117,34 @@ internal object Reminders {
                         if (source != CANVAS_SOURCE_ID || !enabled) continue
                         val leads = listOf(24, 2, 1).filter { prefs.getBoolean("lead$it", it != 1) }
                         for (item in dao.listAssignments(source, account)) {
-                            val due = item.dueAtEpochMs ?: continue
-                            if (due <= now || item.submissionTypes == "date_only" ||
-                                assignmentCompleted(item, now) || item.locallyCompleted) continue
-                            val task = prefix + "due/" + CanvasHtml.sha256(item.remoteId) + "/$due"
-                            if (leads.isEmpty()) continue
+                            val plan = deadlinePlan(item, now, leads, quiet) ?: continue
+                            val due = requireNotNull(item.dueAtEpochMs)
+                            val task = plan.tag
                             active.add(task)
-                            val times = leads.map { hours ->
-                                val time = due - hours * HOUR
-                                if (quiet && quietEnd(time) >= due) {
-                                    Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault())
-                                        .minusHours(if (Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault()).hour < 8) 24 else 0)
-                                        .withHour(22).withMinute(55).withSecond(0).withNano(0).toInstant().toEpochMilli()
-                                } else if (quiet) quietEnd(time) else time
-                            }.distinct().sorted()
-                            val passed = times.lastOrNull { it <= now }
-                            if (passed != null && passed > prefs.getLong(task, 0L)) {
-                                if (morning > now && morning < due) next = minOf(next, morning)
-                                else {
-                                    if (morning == now && !(baseline && account == key)) {
+                            val passed = plan.passed
+                            val lastSent = prefs.getLong(task, 0L)
+                            val skip = suppressPast || (baseline && account == key)
+                            if (passed == null) cancel.add(task)
+                            if (passed != null && passed > lastSent) {
+                                if (!skip && morning > now && morning < due) {
+                                    next = minOf(next, morning)
+                                } else {
+                                    if (!skip && morning == now) {
                                         send(context, task, "deadline", "即将截止，请确认提交", item.title,
                                             account, item.remoteId, false)
                                     }
                                     changes.putLong(task, passed)
                                 }
                             }
-                            times.firstOrNull { it > now }?.let { next = minOf(next, it) }
-                            if (passed != null) next = minOf(next, due)
+                            next = minOf(next, plan.next)
                         }
                     }
                 }
+                prefs.all.keys.filter { "/due/" in it && (it !in active || it in cancel) }.forEach { changes.remove(it) }
                 changes.apply()
-                manager.activeNotifications.filter { it.tag?.contains("/due/") == true && it.tag !in active }
+                manager.activeNotifications.filter { it.tag?.contains("/due/") == true && (it.tag !in active || it.tag in cancel) }
                     .forEach { manager.cancel(it.tag, it.id) }
-                scheduler.cancel(JOB)
+                if (!fromJob && next == Long.MAX_VALUE) scheduler.cancel(JOB)
                 if (next != Long.MAX_VALUE) {
                     scheduler.schedule(JobInfo.Builder(JOB, ComponentName(context, ReminderJob::class.java))
                         .setMinimumLatency((next - now).coerceAtLeast(1000L)).setPersisted(true).build())
@@ -124,7 +152,7 @@ internal object Reminders {
             }
         }
 
-    private fun send(context: Context, tag: String, channel: String, title: String, body: String,
+    internal fun send(context: Context, tag: String, channel: String, title: String, body: String,
                      account: String, id: String?, silent: Boolean) {
         val manager = context.getSystemService(NotificationManager::class.java)
         val label = when (channel) {
@@ -137,7 +165,7 @@ internal object Reminders {
             .putExtra("channel", channel).putExtra("account", account).putExtra("item", id)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val pending = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val note = Notification.Builder(context, channel).setSmallIcon(R.mipmap.juji_launcher)
+        val note = Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_reminder)
             .setContentTitle(title).setContentText(body).setOnlyAlertOnce(silent)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).setContentIntent(pending)
         if (allowed(context)) manager.notify(tag, 1, note.build())
@@ -149,7 +177,7 @@ class ReminderJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         work = CoroutineScope(Dispatchers.Main).launch {
             try {
-                Reminders.refresh(applicationContext)
+                Reminders.refresh(applicationContext, fromJob = true)
                 jobFinished(params, false)
             } catch (cancelled: CancellationException) {
                 throw cancelled

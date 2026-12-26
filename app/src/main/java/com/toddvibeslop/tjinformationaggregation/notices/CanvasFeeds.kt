@@ -23,9 +23,11 @@ data class CanvasFeeds(
     val courses: List<CanvasRss>,
     val total: Int,
     val userId: String? = null,
+    val missingNames: List<String> = emptyList(),
 ) {
     fun validate() {
         require(total in 1..100 && courses.size in 1..total)
+        require(missingNames.size <= total && missingNames.all { it.isNotBlank() && it.length <= 160 })
         require(courses.map { it.courseId }.distinct().size == courses.size)
         require(validUrl(calendar, ".ics"))
         require(courses.all { it.courseId.matches(Regex("[0-9]+")) && validUrl(it.url, ".rss") })
@@ -103,7 +105,7 @@ internal object CanvasFeedParser {
                 }
             }
         }
-        return items.distinctBy { it.remoteId }
+        return items.sortedBy { it.dateOnly }.distinctBy { it.remoteId }
     }
 
     private fun assignment(fields: Map<String, String>, names: Map<String, String>): CanvasIncomingAssignment? {

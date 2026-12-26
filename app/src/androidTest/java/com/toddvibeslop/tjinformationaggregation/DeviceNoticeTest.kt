@@ -33,6 +33,13 @@ class DeviceNoticeTest {
             assertEquals("测试通知正文", entries.first().body)
             assertEquals("知到", entries.first().courseName)
             assertTrue(entries.last().isRead)
+            val updated = first.copy(body = "新内容", contentHash = "changed", postedAtEpochMs = 400L)
+            saveDeviceNotice(database, updated)
+            val saved = dao.findNotice(DEVICE_SOURCE, DEVICE_ACCOUNT, first.remoteId)!!
+            assertEquals("新内容", saved.body)
+            assertEquals(100L, saved.firstSeenAtEpochMs)
+            assertTrue(saved.isRead)
+            assertEquals(2, dao.listNotices(DEVICE_SOURCE, DEVICE_ACCOUNT).size)
             message.flags = message.flags or Notification.FLAG_GROUP_SUMMARY
             assertNull(deviceNotice(PushSource.Learning, message, 400L))
         } finally {
