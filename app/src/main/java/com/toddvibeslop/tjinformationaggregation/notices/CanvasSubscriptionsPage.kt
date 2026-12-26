@@ -21,6 +21,8 @@ import com.toddvibeslop.tjinformationaggregation.fonts
 import com.toddvibeslop.tjinformationaggregation.scheme
 import com.toddvibeslop.tjinformationaggregation.school.TongjiSchoolConfig
 import kotlinx.coroutines.delay
+import kotlinx.serialization.json.Json
+import com.toddvibeslop.tjinformationaggregation.ChipAction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
@@ -32,10 +34,11 @@ private fun allowedPage(uri: Uri): Boolean =
         uri.host in setOf(CanvasUrlPolicy.HOST, Uri.parse(TongjiSchoolConfig.LOGIN_ORIGIN).host)
 
 @Composable
-internal fun CanvasSubscriptionsPage(onClose: () -> Unit) {
+internal fun CanvasSubscriptionsPage(onClose: () -> Unit, onSubscribe: (CanvasFeeds) -> Unit) {
     val context = LocalContext.current
     var status by remember { mutableStateOf("打开日历或课程，点检查。") }
     var checking by remember { mutableStateOf(false) }
+    var scanning by remember { mutableStateOf(false) }
     var page by remember { mutableIntStateOf(0) }
     var finishedPage by remember { mutableIntStateOf(0) }
     val web = remember {
@@ -62,6 +65,7 @@ internal fun CanvasSubscriptionsPage(onClose: () -> Unit) {
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                     page++
                     checking = false
+                    scanning = false
                     status = if (Uri.parse(url).host == CanvasUrlPolicy.HOST) "打开订阅入口后点检查"
                     else "请在同济统一身份认证页面登录"
                 }
@@ -79,6 +83,37 @@ internal fun CanvasSubscriptionsPage(onClose: () -> Unit) {
         }
     }
     BackHandler { if (web.canGoBack()) web.goBack() else onClose() }
+    LaunchedEffect(scanning, page) {
+        if (!scanning) return@LaunchedEffect
+        val generation = page
+        web.evaluateJavascript(discoveryScript, null)
+        repeat(240) {
+            delay(1000)
+            if (page != generation || !scanning) return@LaunchedEffect
+            web.evaluateJavascript("document.documentElement.dataset.jujiStatus || ''") { value ->
+                if (page == generation && scanning) {
+                    val progress = value.trim('"')
+                    if (progress == "完成") {
+                        scanning = false
+                        web.evaluateJavascript("JSON.parse(document.documentElement.dataset.jujiFeeds)") { raw ->
+                            if (generation == page) {
+                                val feeds = runCatching { Json.decodeFromString<CanvasFeeds>(raw).also { it.validate() } }.getOrNull()
+                                if (feeds == null) status = "订阅地址校验失败"
+                                else onSubscribe(feeds)
+                            }
+                        }
+                    } else if (progress.isNotEmpty()) {
+                        status = progress
+                        if (!progress.startsWith("查找") && !progress.startsWith("正在")) scanning = false
+                    }
+                }
+            }
+        }
+        if (scanning) {
+            scanning = false
+            status = "查找超时，请重试"
+        }
+    }
     LaunchedEffect(checking, page) {
         if (!checking) return@LaunchedEffect
         val generation = page
@@ -113,14 +148,21 @@ internal fun CanvasSubscriptionsPage(onClose: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             HyperChip("关闭", icon = MiuixIcons.Close, click = onClose)
             Text("Canvas 订阅", Modifier.weight(1f), style = fonts.title3, color = scheme.onSurface)
-            HyperChip("日历") { web.loadUrl("${CanvasUrlPolicy.ORIGIN}/calendar") }
-            HyperChip("课程") { web.loadUrl("${CanvasUrlPolicy.ORIGIN}/courses") }
+            HyperChip("日历", enabled = !scanning) { web.loadUrl("${CanvasUrlPolicy.ORIGIN}/calendar") }
+            HyperChip("课程", enabled = !scanning) { web.loadUrl("${CanvasUrlPolicy.ORIGIN}/courses") }
         }
         AndroidView(factory = { web }, modifier = Modifier.weight(1f).fillMaxWidth())
         Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(status, Modifier.weight(1f), style = fonts.footnote1, color = scheme.onSurface)
-            HyperChip("检查", enabled = !checking) {
+            HyperChip("订阅并同步", action = ChipAction.Primary, enabled = !checking && !scanning) {
+                val uri = Uri.parse(web.url.orEmpty())
+                if (allowedPage(uri) && uri.host == CanvasUrlPolicy.HOST && uri.path == "/calendar") {
+                    status = "正在查找订阅"
+                    scanning = true
+                } else status = "请先进入日历并完成登录"
+            }
+            HyperChip("检查", enabled = !checking && !scanning) {
                 val uri = Uri.parse(web.url.orEmpty())
                 if (allowedPage(uri) && uri.host == CanvasUrlPolicy.HOST &&
                     (uri.path == "/calendar" || uri.path == "/courses" || uri.path.orEmpty().startsWith("/courses/"))) {
@@ -173,5 +215,94 @@ private val checkScript = """
         } else {
             result.subscriptionResult = 'missing';
         }
+    })()
+""".trimIndent()
+
+
+// The scan runs only on a user-initiated Canvas calendar page. The native side validates every URL.
+private val discoveryScript = """
+    (() => {
+        if (location.origin !== 'https://canvas.tongji.edu.cn' || location.pathname !== '/calendar') return;
+        const state = document.documentElement.dataset;
+        state.jujiStatus = '正在查找课程';
+        state.jujiFeeds = '';
+        const getFeed = (doc, ext) => {
+            for (const node of doc.querySelectorAll('a[href], input[readonly], input[type=url], link[type="application/rss+xml"]')) {
+                const value = node.href || node.value;
+                if (!value) continue;
+                try {
+                    const url = new URL(value.replace(/^webcal:/i, 'https:'), location.origin);
+                    if (url.origin !== location.origin || url.username || url.password) continue;
+                    if (url.pathname.endsWith(ext) || (ext === '.rss' && url.pathname.startsWith('/feeds/announcements/'))) {
+                        return url.href;
+                    }
+                } catch (_) {}
+            }
+            return null;
+        };
+        const html = async path => {
+            const response = await fetch(path, {credentials:'same-origin', redirect:'error', cache:'no-store'});
+            if (!response.ok) throw Error();
+            return new DOMParser().parseFromString(await response.text(), 'text/html');
+        };
+        const live = (path, read) => new Promise(resolve => {
+            const frame = document.createElement('iframe');
+            frame.style.cssText = 'position:absolute;width:1px;height:1px;opacity:0;pointer-events:none';
+            let done = false;
+            const finish = value => {
+                if (done) return;
+                done = true;
+                frame.remove();
+                resolve(value);
+            };
+            frame.onload = () => {
+                let attempt = 0;
+                const timer = setInterval(() => {
+                    if (done) { clearInterval(timer); return; }
+                    try {
+                        const value = read(frame.contentDocument);
+                        if (value) { clearInterval(timer); finish(value); }
+                    } catch (_) {}
+                    if (++attempt >= 12) { clearInterval(timer); finish(null); }
+                }, 250);
+            };
+            frame.src = path;
+            document.body.appendChild(frame);
+            setTimeout(() => finish(null), 10000);
+        });
+        const courseList = doc => {
+            const found = new Map();
+            for (const node of doc.querySelectorAll('a[href]')) {
+                const url = new URL(node.getAttribute('href'), location.origin);
+                const match = url.pathname.match(/^\/courses\/(\d+)\/?$/);
+                if (url.origin !== location.origin || !match || found.has(match[1])) continue;
+                const name = node.textContent.trim().slice(0, 160);
+                if (name) found.set(match[1], {courseId:match[1], name});
+            }
+            return found.size ? [...found.values()] : null;
+        };
+        const scan = async () => {
+            const calendar = getFeed(document, '.ics');
+            if (!calendar) { state.jujiStatus = '请打开日历订阅后再试'; return; }
+            const courses = courseList(await html('/courses')) || await live('/courses', courseList);
+            if (!courses || courses.length > 100) { state.jujiStatus = '未找到有效课程列表'; return; }
+            const found = [];
+            let current = 0;
+            for (const course of courses) {
+                state.jujiStatus = '查找公告订阅 ' + (++current) + '/' + courses.length;
+                const path = '/courses/' + course.courseId + '/announcements';
+                try {
+                    const page = await html(path);
+                    const url = getFeed(page, '.rss') || await live(path, doc => getFeed(doc, '.rss'));
+                    if (url) found.push({...course, url});
+                } catch (_) {}
+            }
+            if (!found.length) { state.jujiStatus = '未找到公告订阅，请确认课程权限'; return; }
+            const id = String(window.ENV?.current_user_id || '');
+            state.jujiFeeds = JSON.stringify({calendar, courses:found, total:courses.length,
+                userId: /^\d+$/.test(id) ? id : null});
+            state.jujiStatus = '完成';
+        };
+        scan().catch(() => { state.jujiStatus = '课程读取失败，请重新登录后再试'; });
     })()
 """.trimIndent()

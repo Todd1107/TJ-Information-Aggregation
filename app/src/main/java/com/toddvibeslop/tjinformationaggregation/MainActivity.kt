@@ -264,7 +264,12 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>) {
                 )
             }
             SecondaryPage(visible = subscriptionsOpen) {
-                CanvasSubscriptionsPage(onClose = { subscriptionsOpen = false })
+                CanvasSubscriptionsPage(onClose = { subscriptionsOpen = false }, onSubscribe = {
+                    subscriptionsOpen = false
+                    canvasSettingsOpen = false
+                    schoolOpen = false
+                    noticesViewModel?.subscribe(it)
+                })
             }
             SecondaryPage(visible = settingsOpen) {
                 CalendarSettings(hasCalendar, onImported = {

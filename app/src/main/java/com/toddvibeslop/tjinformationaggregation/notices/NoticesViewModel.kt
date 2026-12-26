@@ -94,6 +94,18 @@ class NoticesViewModel(
         }
     }
 
+    fun subscribe(feeds: CanvasFeeds) {
+        if (syncing.value) return
+        message.value = null
+        syncing.value = true
+        viewModelScope.launch {
+            val result = runCatching { repository.subscribe(feeds) }
+                .getOrElse { CanvasSyncOutcome(false, "订阅保存或同步失败，请重试") }
+            message.value = result.message
+            syncing.value = false
+        }
+    }
+
     fun syncNow() {
         if (syncing.value) return
         message.value = null

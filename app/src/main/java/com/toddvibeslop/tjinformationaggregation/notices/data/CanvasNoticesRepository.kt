@@ -1,6 +1,15 @@
 package com.toddvibeslop.tjinformationaggregation.notices.data
 
 import android.content.Context
+import com.toddvibeslop.tjinformationaggregation.notices.CanvasFeeds
+import com.toddvibeslop.tjinformationaggregation.notices.CanvasFeedJob
+import com.toddvibeslop.tjinformationaggregation.notices.CanvasFeedParser
+import com.toddvibeslop.tjinformationaggregation.notices.CanvasIncomingNotice
+import com.toddvibeslop.tjinformationaggregation.notices.UrlConnectionCanvasHttpTransport
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import androidx.room.withTransaction
 import com.toddvibeslop.tjinformationaggregation.notices.CanvasApiClient
 import com.toddvibeslop.tjinformationaggregation.notices.CanvasApiResult
@@ -31,6 +40,7 @@ interface NoticesRepository {
 
     suspend fun initialize()
     suspend fun connect(rawToken: String, reuseLegacy: Boolean? = null): CanvasSyncOutcome
+    suspend fun subscribe(feeds: CanvasFeeds): CanvasSyncOutcome
     suspend fun syncNow(): CanvasSyncOutcome
     suspend fun removeCredential()
     suspend fun markRead(remoteId: String, read: Boolean)
@@ -48,7 +58,7 @@ class CanvasNoticesRepository(
     private val credentialStore by lazy { CanvasCredentialStore(context) }
     private val database by lazy { NoticesDatabase.get(context) }
     private val dao by lazy { database.noticeDao() }
-    private val mutex = Mutex()
+    private companion object { val mutex = Mutex() }
     private val _accountKey = MutableStateFlow<String?>(null)
     private var initialized = false
 
@@ -70,7 +80,9 @@ class CanvasNoticesRepository(
         if (initialized) return
         mutex.withLock {
             if (initialized) return@withLock
-            _accountKey.value = credentialStore.load()?.accountKey
+            val credential = credentialStore.load()
+            _accountKey.value = credential?.accountKey
+            if (credential?.feeds != null) CanvasFeedJob.schedule(context)
             initialized = true
         }
     }
@@ -98,12 +110,16 @@ class CanvasNoticesRepository(
         }
         val accountKey = if (sameAccount) requireNotNull(existing).accountKey else UUID.randomUUID().toString()
         try {
-            credentialStore.save(CanvasCredential(token = token, accountKey = accountKey, userId = userId))
+            credentialStore.save(CanvasCredential(token = token, accountKey = accountKey, userId = userId,
+                feeds = if (sameAccount) existing?.feeds else null))
         } catch (_: Exception) {
             return@withLock CanvasSyncOutcome(false, "无法安全保存访问令牌，请重试")
         }
         _accountKey.value = accountKey
-        if (existing != null && existing.accountKey != accountKey) deleteAccountData(existing.accountKey)
+        if (existing != null && existing.accountKey != accountKey) {
+            CanvasFeedJob.cancel(context)
+            deleteAccountData(existing.accountKey)
+        }
         dao.syncState(CANVAS_SOURCE_ID, accountKey)?.let {
             dao.upsertSyncState(it.copy(requiresReauth = false, cooldownUntilEpochMs = null))
         }
@@ -116,10 +132,108 @@ class CanvasNoticesRepository(
         )
     }
 
+    override suspend fun subscribe(feeds: CanvasFeeds): CanvasSyncOutcome = mutex.withLock {
+        feeds.validate()
+        val existing = credentialStore.load()
+        if (existing?.userId != null && feeds.userId != existing.userId) {
+            return@withLock CanvasSyncOutcome(false, "网页账号和本机 Canvas 账号不一致，请核对登录账号")
+        }
+        val credential = (existing ?: CanvasCredential("", UUID.randomUUID().toString()))
+            .copy(feeds = feeds, userId = existing?.userId ?: feeds.userId)
+        credentialStore.save(credential)
+        _accountKey.value = credential.accountKey
+        CanvasFeedJob.schedule(context)
+        syncFeeds(credential.accountKey, feeds)
+    }
+
+    suspend fun refreshSubscriptions() = mutex.withLock {
+        val credential = credentialStore.load() ?: return@withLock
+        val feeds = credential.feeds ?: return@withLock
+        syncFeeds(credential.accountKey, feeds)
+    }
+
+    private suspend fun syncFeeds(key: String, feeds: CanvasFeeds): CanvasSyncOutcome {
+        val previous = dao.syncState(CANVAS_SOURCE_ID, key) ?: NoticeSyncEntity(CANVAS_SOURCE_ID, key)
+        val nowMs = now()
+        val transport = UrlConnectionCanvasHttpTransport()
+        val announcements = mutableListOf<CanvasIncomingNotice>()
+        var successful = 0
+        val calendar = withContext(Dispatchers.IO) {
+            feeds.validate()
+            for (course in feeds.courses) {
+                ensureActive()
+                try {
+                    announcements += CanvasFeedParser.announcements(transport.readFeed(course.url), course)
+                    successful++
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                }
+            }
+            ensureActive()
+            try {
+                CanvasFeedParser.calendar(transport.readFeed(feeds.calendar), feeds.courses)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                null
+            }
+        }
+        val anySuccess = calendar != null || successful > 0
+        val complete = calendar != null && successful == feeds.total
+        val missing = feeds.total - feeds.courses.size
+        val failures = feeds.courses.size - successful
+        val report = buildString {
+            append("公告订阅 $successful/${feeds.total} 门 · 日历 ")
+            append(calendar?.let { "作业 ${it.size} 项" } ?: "刷新失败")
+            if (missing > 0) append("\n$missing 门未找到订阅入口")
+            if (failures > 0) append("\n$failures 门读取失败")
+        }
+        database.withTransaction {
+            val oldNotices = dao.listNotices(CANVAS_SOURCE_ID, key)
+            val merge = NoticeMerge.merge(key, announcements.distinctBy { it.remoteId }, oldNotices, nowMs)
+            if (merge.notices.isNotEmpty()) dao.upsertNotices(merge.notices)
+            if (calendar != null) {
+                val old = dao.listAssignments(CANVAS_SOURCE_ID, key).associateBy { it.remoteId }
+                val byId = old.values.groupBy { it.remoteId.substringAfter(':') }
+                val resolved = calendar.map { item ->
+                    val original = byId[item.remoteId.substringAfter(':')]?.singleOrNull()
+                    if (item.courseId == "calendar" && original != null) {
+                        item.copy(remoteId = original.remoteId, courseName = original.courseName,
+                            courseId = original.courseId, originalUrl = original.originalUrl)
+                    } else item
+                }
+                val updated = AssignmentMerge.merge(key, resolved, old.values.toList(), nowMs).assignments.map { item ->
+                    // The calendar does not provide submission status. Keep the API and local fields.
+                    old[item.remoteId]?.let { original ->
+                        original.copy(
+                            dueAtEpochMs = original.dueAtEpochMs?.takeIf { originalDue ->
+                                val zone = java.time.ZoneId.of("Asia/Shanghai")
+                                java.time.Instant.ofEpochMilli(originalDue).atZone(zone).toLocalDate() ==
+                                    java.time.Instant.ofEpochMilli(requireNotNull(item.dueAtEpochMs)).atZone(zone).toLocalDate()
+                            } ?: item.dueAtEpochMs,
+                            description = item.description.ifBlank { original.description },
+                            fetchedAtEpochMs = nowMs,
+                        )
+                    } ?: item
+                }
+                if (updated.isNotEmpty()) dao.upsertAssignments(updated)
+            }
+            dao.upsertSyncState(previous.copy(
+                lastAttemptAtEpochMs = nowMs,
+                lastSuccessAtEpochMs = if (anySuccess) nowMs else previous.lastSuccessAtEpochMs,
+                requiresReauth = false,
+                lastErrorCategory = if (complete) "FEEDS" else "FEEDS_PARTIAL",
+                lastErrorMessage = report,
+                cooldownUntilEpochMs = null,
+            ))
+        }
+        return CanvasSyncOutcome(anySuccess, report)
+    }
+
     override suspend fun syncNow(): CanvasSyncOutcome = mutex.withLock {
         val credential = credentialStore.load()
             ?: return@withLock CanvasSyncOutcome(false, "尚未设置 Canvas 访问令牌")
         if (_accountKey.value != credential.accountKey) _accountKey.value = credential.accountKey
+        credential.feeds?.let { return@withLock syncFeeds(credential.accountKey, it) }
         val nowMs = now()
         val state = dao.syncState(CANVAS_SOURCE_ID, credential.accountKey)
         val cooldown = state?.cooldownUntilEpochMs
@@ -155,6 +269,7 @@ class CanvasNoticesRepository(
     override suspend fun removeCredential() = mutex.withLock {
         val key = _accountKey.value ?: credentialStore.load()?.accountKey
         if (key != null) deleteAccountData(key)
+        CanvasFeedJob.cancel(context)
         credentialStore.clear()
         _accountKey.value = null
     }
@@ -226,7 +341,7 @@ class CanvasNoticesRepository(
         val fetched = client.fetchAnnouncements(token, usableCourses, startAt, nowMs)
         val incoming = when (fetched) {
             is CanvasApiResult.Failure -> {
-                val message = recordFailure(accountKey, previousState, nowMs, fetched.category, fetched.retryAfterSeconds)
+                val message = recordFailure(accountKey, previousState, nowMs, fetched.category, fetched.retryAfterSeconds, "公告")
                 return CanvasSyncOutcome(false, message)
             }
             is CanvasApiResult.Success -> fetched.value
@@ -240,6 +355,7 @@ class CanvasNoticesRepository(
                     nowMs,
                     fetchedAssignments.category,
                     fetchedAssignments.retryAfterSeconds,
+                    "作业",
                 )
                 return CanvasSyncOutcome(false, message)
             }
@@ -310,7 +426,7 @@ class CanvasNoticesRepository(
     ): CanvasSyncOutcome {
         return when (val fetched = client.fetchCourses(token)) {
             is CanvasApiResult.Failure -> {
-                val message = recordFailure(accountKey, state, nowMs, fetched.category, fetched.retryAfterSeconds)
+                val message = recordFailure(accountKey, state, nowMs, fetched.category, fetched.retryAfterSeconds, "课程")
                 CanvasSyncOutcome(false, message)
             }
             is CanvasApiResult.Success -> performSync(
@@ -329,6 +445,7 @@ class CanvasNoticesRepository(
         nowMs: Long,
         category: CanvasErrorCategory,
         retryAfterSeconds: Long? = null,
+        resource: String = "身份",
     ): String {
         val failures = previous.consecutiveFailures + 1
         val cooldown = when (category) {
@@ -339,7 +456,9 @@ class CanvasNoticesRepository(
             CanvasErrorCategory.FORBIDDEN, CanvasErrorCategory.FORMAT,
             CanvasErrorCategory.NO_COURSES, CanvasErrorCategory.UNKNOWN -> nowMs + 5L * 60L * 1000L
         }
-        val message = failureMessage(category)
+        val message = if (category == CanvasErrorCategory.FORBIDDEN) {
+            "Canvas 拒绝访问${resource}接口，请检查权限"
+        } else failureMessage(category)
         dao.upsertSyncState(
             previous.copy(
                 lastAttemptAtEpochMs = nowMs,

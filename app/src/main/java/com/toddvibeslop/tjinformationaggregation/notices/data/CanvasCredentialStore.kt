@@ -1,6 +1,7 @@
 package com.toddvibeslop.tjinformationaggregation.notices.data
 
 import android.content.Context
+import com.toddvibeslop.tjinformationaggregation.notices.CanvasFeeds
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.io.File
@@ -23,6 +24,7 @@ data class CanvasCredential(
     val token: String,
     val accountKey: String,
     val userId: String? = null,
+    val feeds: CanvasFeeds? = null,
 ) {
     /** An unbound legacy partition needs an explicit choice before a different token can use it. */
     fun matchesAccount(newUserId: String, newToken: String, reuseLegacy: Boolean?): Boolean? = when {

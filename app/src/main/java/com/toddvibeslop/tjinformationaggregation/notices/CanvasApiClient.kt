@@ -59,6 +59,20 @@ class UrlConnectionCanvasHttpTransport : CanvasHttpTransport {
         }
     }
 
+    internal fun readFeed(url: String): String {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.instanceFollowRedirects = false
+            connection.useCaches = false
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 15_000
+            check(connection.responseCode == 200)
+            return connection.inputStream.use { readLimited(it) }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     private fun headerValues(connection: HttpURLConnection, name: String): String? =
         connection.headerFields.entries
             .firstOrNull { it.key?.equals(name, ignoreCase = true) == true }
@@ -67,7 +81,7 @@ class UrlConnectionCanvasHttpTransport : CanvasHttpTransport {
             ?.joinToString(", ")
             ?.takeIf { it.isNotBlank() }
 
-    private fun readLimited(stream: InputStream): String {
+    internal fun readLimited(stream: InputStream): String {
         val result = StringBuilder()
         BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
             val buffer = CharArray(8_192)

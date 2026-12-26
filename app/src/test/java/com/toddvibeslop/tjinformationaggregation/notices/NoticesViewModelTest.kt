@@ -46,6 +46,7 @@ class NoticesViewModelTest {
             return connectOutcome
         }
 
+        override suspend fun subscribe(feeds: CanvasFeeds) = CanvasSyncOutcome(true, "已订阅")
         override suspend fun syncNow(): CanvasSyncOutcome {
             syncCalls += 1
             return syncOutcome
@@ -144,6 +145,7 @@ class NoticesViewModelTest {
             override suspend fun connect(rawToken: String, reuseLegacy: Boolean?): CanvasSyncOutcome =
                 CanvasSyncOutcome(true, "已连接")
 
+            override suspend fun subscribe(feeds: CanvasFeeds) = CanvasSyncOutcome(true, "已订阅")
             override suspend fun syncNow(): CanvasSyncOutcome =
                 CanvasSyncOutcome(true, "同步完成")
 
@@ -177,6 +179,7 @@ class NoticesViewModelTest {
                 throw IllegalStateException("connect failed")
             }
 
+            override suspend fun subscribe(feeds: CanvasFeeds) = CanvasSyncOutcome(true, "已订阅")
             override suspend fun syncNow(): CanvasSyncOutcome {
                 throw IllegalStateException("sync failed")
             }

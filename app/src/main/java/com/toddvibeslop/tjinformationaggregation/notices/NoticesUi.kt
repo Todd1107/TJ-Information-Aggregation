@@ -120,13 +120,17 @@ internal fun NoticesPage(
                 "连接后可查看课程公告和作业截止时间。",
             )
             HyperChip(
-                label = "前往学校信息管理添加令牌",
+                label = "连接 Canvas 订阅或令牌",
                 action = ChipAction.Primary,
                 click = onOpenCanvasSettings,
             )
             state.message?.let { NoticeMessageCard(it, onDismissMessage) }
         } else {
             CanvasStatusCard(state, onSync, onOpenCanvasSettings)
+            val sync = state.syncState
+            if (sync?.lastErrorCategory?.startsWith("FEEDS") == true && state.message == null) {
+                Text(sync.lastErrorMessage.orEmpty(), color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
+            }
             state.message?.let { NoticeMessageCard(it, onDismissMessage) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HyperChip(
@@ -178,7 +182,7 @@ private fun CanvasStatusCard(state: NoticesUiState, onSync: () -> Unit, onUpdate
         Text("Canvas", color = scheme.onSurface, style = fonts.body1, fontWeight = FontWeight.Medium)
         Spacer(Modifier.width(8.dp))
         Text(
-            if (requiresReauth) "需要重新验证" else "已连接",
+            if (requiresReauth) "需要重新验证" else if (state.syncState?.lastErrorCategory?.startsWith("FEEDS") == true) "订阅 · 每 6 小时" else "已连接",
             color = scheme.onSurfaceVariantSummary,
             style = fonts.footnote1,
         )
@@ -635,7 +639,8 @@ internal fun AssignmentDetailPage(
             HyperChip(
                 label = "打开原文",
                 action = ChipAction.Primary,
-                enabled = CanvasUrlPolicy.isAllowedWebUrl(assignment.originalUrl),
+                enabled = CanvasUrlPolicy.isAllowedWebUrl(assignment.originalUrl) ||
+                    assignment.originalUrl == "${CanvasUrlPolicy.ORIGIN}/calendar",
                 click = {
                     openFailed = false
                     runCatching { uriHandler.openUri(assignment.originalUrl) }
