@@ -57,4 +57,4 @@
 
 构建和测试使用 [Gradle](https://github.com/gradle/gradle)、[Foojay Toolchains](https://github.com/gradle/foojay-toolchains)、[KSP](https://github.com/google/ksp)、[JUnit 4](https://github.com/junit-team/junit4) 和 [AndroidX Test](https://github.com/android/android-test)。
 
-校园导航的分类和缩略图布局参考了[济你太美](https://www.tongji.icu/)。学校登录的开发文档引用了 [AppAuth Android](https://github.com/openid/AppAuth-Android) 的认证流程说明。
+学校登录的开发文档引用了 [AppAuth Android](https://github.com/openid/AppAuth-Android) 的认证流程说明。
