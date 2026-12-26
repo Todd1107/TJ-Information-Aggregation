@@ -120,7 +120,7 @@ internal fun CanvasSettingsPage(
                 )
             }
         }
-        HyperChip("检查公告和日历订阅", click = onOpenSubscriptions)
+        HyperChip("重新检查课程与日历订阅", click = onOpenSubscriptions)
         if (state.syncState?.lastErrorCategory?.startsWith("FEEDS") == true) {
             Text("每 6 小时自动同步 · ${state.syncState.lastErrorMessage.orEmpty()}",
                 color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)

@@ -14,6 +14,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
+const val ONE_SOURCE_ID = "tongji_one"
 const val CANVAS_SOURCE_ID = "canvas"
 
 @Entity(
@@ -111,8 +112,29 @@ data class NoticeSyncEntity(
     val coursesCachedAtEpochMs: Long? = null,
 )
 
+@Entity(tableName = "notice_flags", primaryKeys = ["sourceId", "accountKey", "remoteId"])
+data class NoticeFlags(
+    val sourceId: String,
+    val accountKey: String,
+    val remoteId: String,
+    val pinnedAt: Long? = null,
+    val savedAt: Long? = null,
+)
+
 @Dao
 interface NoticeDao {
+    @Query("SELECT * FROM notice_flags")
+    fun flags(): Flow<List<NoticeFlags>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveFlags(item: NoticeFlags)
+
+    @Query("DELETE FROM notice_flags WHERE sourceId = :source AND accountKey = :account")
+    suspend fun deleteFlags(source: String, account: String)
+
+    @Query("SELECT DISTINCT accountKey FROM notice_sync WHERE sourceId = :source")
+    suspend fun accounts(source: String): List<String>
+
     @Query(
         """SELECT * FROM notices
            WHERE sourceId = :sourceId AND accountKey = :accountKey
@@ -226,8 +248,8 @@ interface NoticeDao {
 }
 
 @Database(
-    entities = [NoticeEntity::class, AssignmentEntity::class, CanvasCourseEntity::class, NoticeSyncEntity::class],
-    version = 3,
+    entities = [NoticeEntity::class, AssignmentEntity::class, CanvasCourseEntity::class, NoticeSyncEntity::class, NoticeFlags::class],
+    version = 4,
     exportSchema = false,
 )
 abstract class NoticesDatabase : RoomDatabase() {
@@ -270,6 +292,14 @@ abstract class NoticesDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""CREATE TABLE notice_flags (
+                    sourceId TEXT NOT NULL, accountKey TEXT NOT NULL, remoteId TEXT NOT NULL,
+                    pinnedAt INTEGER, savedAt INTEGER, PRIMARY KEY(sourceId, accountKey, remoteId))""")
+            }
+        }
+
         @Volatile
         private var instance: NoticesDatabase? = null
 
@@ -279,7 +309,7 @@ abstract class NoticesDatabase : RoomDatabase() {
                     context.applicationContext,
                     NoticesDatabase::class.java,
                     "notices.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build().also { instance = it }
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { instance = it }
             }
     }
 }

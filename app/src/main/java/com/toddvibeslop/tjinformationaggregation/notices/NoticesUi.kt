@@ -1,6 +1,15 @@
 package com.toddvibeslop.tjinformationaggregation.notices
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
+import com.toddvibeslop.tjinformationaggregation.notices.data.*
+import com.toddvibeslop.tjinformationaggregation.ActionCard
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -86,7 +95,7 @@ internal fun NoticesPage(
     deviceNotices: List<NoticeEntity>,
     onSync: () -> Unit,
     onMarkAllRead: () -> Unit,
-    onOpenNotice: (String) -> Unit,
+    onOpenNotice: (NoticeEntity) -> Unit,
     onOpenAssignment: (String) -> Unit,
     onOpenCanvasSettings: () -> Unit,
     onInitialize: () -> Unit,
@@ -94,7 +103,13 @@ internal fun NoticesPage(
 ) {
     LaunchedEffect(Unit) { onInitialize() }
     var selectedSource by rememberSaveable { mutableStateOf<String?>(null) }
-    var showAssignments by rememberSaveable { mutableStateOf(true) }
+    val actions = LocalNoticeActions.current
+    val context = LocalContext.current
+    LaunchedEffect(actions.channel) {
+        if (actions.channel != null) selectedSource = actions.channel.takeIf { it == ONE_SOURCE_ID }
+    }
+    var showAssignments by rememberSaveable { mutableStateOf(actions.channel != CANVAS_SOURCE_ID) }
+    LaunchedEffect(actions.channel) { if (actions.channel == CANVAS_SOURCE_ID) showAssignments = false }
     var collapsedSections by rememberSaveable {
         mutableStateOf(arrayListOf("announcements:read", "assignments:history"))
     }
@@ -103,7 +118,25 @@ internal fun NoticesPage(
             if (id in collapsedSections) collapsedSections - id else collapsedSections + id,
         )
     }
+    val current = when (selectedSource) {
+        ONE_SOURCE_ID -> actions.school
+        null -> state.notices
+        else -> deviceNotices.filter { it.courseId == selectedSource }
+    }
+    val sorted = current.sortedWith(compareByDescending<NoticeEntity> { actions.flag(it)?.pinnedAt ?: 0L }
+        .thenByDescending { it.sourceId == ONE_SOURCE_ID && it.courseId == "pinned" }
+        .thenByDescending { it.postedAtEpochMs })
+    val manager = remember(selectedSource) { MessageSelection() }
+    val visible = if (manager.savedOnly) sorted.filter { actions.flag(it)?.savedAt != null } else sorted
     val unreadNoticeCount = remember(state.notices) { state.notices.count { !it.isRead } }
+    val cutoff = System.currentTimeMillis() - 30L * 86400000L
+    val (history, recent) = visible.partition {
+        !manager.savedOnly && (it.isRead || it.postedAtEpochMs < cutoff) &&
+            actions.flag(it)?.pinnedAt == null && it.courseId != "pinned"
+    }
+    val historyKey = "history:" + selectedSource
+    var expandedHistory by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    val showHistory = historyKey in expandedHistory
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(state.assignments) {
         while (state.assignments.isNotEmpty()) {
@@ -119,46 +152,87 @@ internal fun NoticesPage(
             onDismissMessage()
         }
     }
-    ScrollableScreen("通知", compact, bottom = 112.dp) {
+    val scroll = rememberSaveable(saver = ScrollState.Saver) { ScrollState(0) }
+    val positions = remember { mutableMapOf<String?, Int>() }
+    LaunchedEffect(selectedSource) {
+        scroll.scrollTo(positions[selectedSource] ?: 0)
+        snapshotFlow { scroll.value }.collect { positions[selectedSource] = it }
+    }
+    CompositionLocalProvider(LocalSelection provides manager) {
+    ScrollableScreen("通知", compact, bottom = 112.dp, scroll = scroll) {
         val sources = PushSource.entries
-        val options = listOf(null, *sources.toTypedArray())
+        val options = listOf(null) + sources.map { it.packageName } + ONE_SOURCE_ID
         val position by animateFloatAsState(
-            options.indexOfFirst { it?.packageName == selectedSource }.coerceAtLeast(0).toFloat(),
+            options.indexOfFirst { it == selectedSource }.coerceAtLeast(0).toFloat(),
             Motion.paging, label = "通知来源高亮",
         )
         val shade = scheme.onSurface
         val dark = isSystemInDarkTheme()
-        Box(Modifier.fillMaxWidth().height(52.dp).background(scheme.surfaceContainer, CircleShape)
+        val wide = LocalConfiguration.current.screenWidthDp < 370 || LocalDensity.current.fontScale > 1.15f
+        val horizontal = rememberScrollState()
+        LaunchedEffect(selectedSource, wide) {
+            if (wide) horizontal.animateScrollTo((horizontal.maxValue * options.indexOf(selectedSource) / 3).coerceAtLeast(0))
+        }
+        Box(Modifier.fillMaxWidth().then(if (wide) Modifier.horizontalScroll(horizontal) else Modifier)) {
+        Box(Modifier.then(if (wide) Modifier.width(480.dp) else Modifier.fillMaxWidth()).height(52.dp).background(scheme.surfaceContainer, CircleShape)
             .padding(4.dp).selectableGroup()) {
             Box(Modifier.fillMaxWidth(1f / options.size).fillMaxHeight()
                 .graphicsLayer { translationX = size.width * position }
                 .background(shade.copy(alpha = if (dark) .15f else .075f), CircleShape))
             Row(Modifier.fillMaxSize()) {
                 options.forEach { source ->
-                    val active = selectedSource == source?.packageName
-                    val unread = if (source == null) unreadNoticeCount else deviceNotices.count {
-                        it.courseId == source.packageName && !it.isRead
+                    val active = selectedSource == source
+                    val unread = if (source == null) unreadNoticeCount else (deviceNotices + actions.school).count {
+                        (it.courseId == source || it.sourceId == source) && !it.isRead
                     }
-                    val name = source?.label ?: "Canvas"
+                    val name = if (source == ONE_SOURCE_ID) "教务公告" else sources.firstOrNull { it.packageName == source }?.label ?: "Canvas"
                     Box(Modifier.weight(1f).fillMaxHeight()
                         .semantics { role = Role.Tab; selected = active }
-                        .press { selectedSource = source?.packageName }, contentAlignment = Alignment.Center) {
-                        Text(if (unread > 0) "$name $unread" else name, style = fonts.body2,
+                        .press { selectedSource = source }, contentAlignment = Alignment.Center) {
+                        Text(if (unread > 0 && source != ONE_SOURCE_ID) "$name ·" else name, style = fonts.footnote1,
                             color = shade, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1)
                     }
                 }
             }
         }
+        }
+        if (selectedSource == ONE_SOURCE_ID) {
+            val last = actions.oneStatus.last
+            OneRefresh(actions, showCard = true)
+            if (last == 0L && !actions.oneStatus.refresh) NoticeInfoCard("尚未同步", "点刷新读取教务公告")
+            else if (last > 0L && current.isEmpty()) NoticeInfoCard("暂无公告", "最近 30 天和置顶公告")
+        }
+        if (selectedSource != null || !showAssignments) MessageControls(manager, current, actions)
+        if (selectedSource == ONE_SOURCE_ID) {
+            recent.forEach { item -> NoticeRow(item, { onOpenNotice(item) }) }
+        }
         val source = sources.firstOrNull { it.packageName == selectedSource }
         if (source != null) {
-            val context = LocalContext.current
-            val messages = deviceNotices.filter { it.courseId == source.packageName }
+            val messages = recent
             val listening = hasNotificationAccess(context) && pushSettings(context).getBoolean(source.packageName, false)
-            if (messages.isEmpty()) {
-                NoticeInfoCard("暂无${source.label}通知", if (listening) "新推送会显示在这里。" else "在「我的」开启通知监听并授予系统通知访问权限。")
+            if (visible.isEmpty()) {
+                NoticeInfoCard("暂无${source.label}通知", if (listening) "新推送会显示在这里。" else "在「我的 → 通知管理」开启监听并授权。")
             } else {
-                messages.forEach { item -> NoticeRow(item, { onOpenNotice(item.remoteId) }) }
+                messages.groupBy { item ->
+                    when {
+                        "作业" in item.title || "作业" in item.body -> "作业"
+                        "公告" in item.title || "公告" in item.body -> "公告"
+                        else -> "其他"
+                    }
+                }.forEach { (label, group) ->
+                    val key = source.packageName + label
+                    FoldableSectionHeader(label, group.size.toString(), key !in collapsedSections) { toggleSection(key) }
+                    if (key !in collapsedSections) group.forEach { item -> NoticeRow(item, { onOpenNotice(item) }) }
+                }
+            }
+        }
+        if (selectedSource != null) {
+            if (history.isNotEmpty()) {
+                FoldableSectionHeader("历史通知", "${history.size} 条", showHistory) {
+                    expandedHistory = ArrayList(if (showHistory) expandedHistory - historyKey else expandedHistory + historyKey)
+                }
+                if (showHistory) history.forEach { item -> NoticeRow(item, { onOpenNotice(item) }) }
             }
             return@ScrollableScreen
         }
@@ -180,6 +254,7 @@ internal fun NoticesPage(
         } else {
             CanvasStatusCard(state, onSync, onOpenCanvasSettings)
             val sync = state.syncState
+            sync?.lastSuccessAtEpochMs?.let { Text("上次更新 " + formatNoticeTime(it), style = fonts.footnote1, color = scheme.onSurfaceVariantSummary) }
             if (sync?.lastErrorCategory?.startsWith("FEEDS") == true && state.message == null) {
                 Text(sync.lastErrorMessage.orEmpty(), color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
             }
@@ -206,14 +281,11 @@ internal fun NoticesPage(
                     AssignmentList(sections, now, collapsedSections, toggleSection, onOpenAssignment)
                 }
             } else {
-                if (unreadNoticeCount > 0) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        HyperChip("全部已读", enabled = !state.syncing, click = onMarkAllRead)
-                    }
-                }
-                AnnouncementList(state.notices, collapsedSections, toggleSection, onOpenNotice)
+                if (manager.savedOnly) visible.forEach { item -> NoticeRow(item, { onOpenNotice(item) }) }
+                else AnnouncementList(visible, collapsedSections, toggleSection, onOpenNotice)
             }
         }
+    }
     }
 }
 
@@ -294,18 +366,31 @@ private fun NoticeMessageCard(message: String, onDismiss: () -> Unit) {
 
 @Composable
 private fun NoticeRow(notice: NoticeEntity, onClick: () -> Unit, embedded: Boolean = false) {
+    val manager = LocalSelection.current
+    val actions = LocalNoticeActions.current
+    val flag = actions.flag(notice)
+    val selected = notice.identity in manager.selected
     val description = buildString {
         if (!notice.isRead) append("未读，")
         append(notice.title)
         append("，")
         append(notice.courseName)
         append("，")
-        append(formatNoticeTime(notice.postedAtEpochMs))
+        append(formatNoticeTime(notice.postedAtEpochMs).let { if (notice.sourceId == ONE_SOURCE_ID) it.substringBefore(" ") else it })
     }
     Row(
         Modifier.fillMaxWidth()
             .then(if (embedded) Modifier else Modifier.background(scheme.surfaceContainer, RoundedCornerShape(20.dp)))
-            .press(click = onClick)
+            .background(if (selected) scheme.primary.copy(alpha = .12f) else Color.Transparent, RoundedCornerShape(20.dp))
+            .pointerInput(notice.identity, notice.isRead) {
+                var distance = 0f
+                detectHorizontalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
+                    if (distance < -60.dp.toPx()) actions.onChange(listOf(notice), if (notice.isRead) "未读" else "已读")
+                }) { _, amount -> distance += amount }
+            }
+            .press(longClick = { manager.toggle(notice) }) {
+                if (manager.selected.isEmpty()) onClick() else manager.toggle(notice)
+            }
             .padding(horizontal = 16.dp, vertical = if (embedded) 11.dp else 16.dp)
             .semantics { contentDescription = description },
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -318,14 +403,14 @@ private fun NoticeRow(notice: NoticeEntity, onClick: () -> Unit, embedded: Boole
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(
-                if (embedded) formatNoticeTime(notice.postedAtEpochMs) else "${notice.courseName} · ${formatNoticeTime(notice.postedAtEpochMs)}",
+                if (notice.sourceId == ONE_SOURCE_ID) (if (notice.courseId == "pinned") "置顶 · " else "") + formatNoticeTime(notice.postedAtEpochMs).substringBefore(" ") else if (embedded) formatNoticeTime(notice.postedAtEpochMs) else "${notice.courseName} · ${formatNoticeTime(notice.postedAtEpochMs)}",
                 color = scheme.onSurfaceVariantSummary,
                 style = fonts.footnote1,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                notice.title,
+                (if (flag?.pinnedAt != null) "置顶 · " else "") + (if (flag?.savedAt != null) "★ " else "") + notice.title,
                 color = scheme.onSurface,
                 style = fonts.body1,
                 fontWeight = if (notice.isRead) FontWeight.Medium else FontWeight.Bold,
@@ -362,6 +447,7 @@ internal fun assignmentSubmissionLabel(assignment: AssignmentEntity): String? = 
     assignment.excused == true -> "已免交"
     assignment.submittedAtEpochMs != null -> "已提交"
     assignment.submissionState == "unsubmitted" -> "未提交"
+    assignment.submissionState == null -> "提交状态未知"
     else -> null
 }
 
@@ -400,9 +486,12 @@ private fun AnnouncementList(
     notices: List<NoticeEntity>,
     collapsedSections: Collection<String>,
     toggleSection: (String) -> Unit,
-    onOpen: (String) -> Unit,
+    onOpen: (NoticeEntity) -> Unit,
 ) {
-    val (unread, read) = remember(notices) { notices.partition { !it.isRead } }
+    val actions = LocalNoticeActions.current
+    val (unread, read) = notices.partition {
+        actions.flag(it)?.pinnedAt != null || (!it.isRead && it.postedAtEpochMs >= System.currentTimeMillis() - 30L * 86400000L)
+    }
     val byCourse = remember(unread) {
         unread.groupBy { it.courseId }.toList().sortedWith(
             compareByDescending<Pair<String, List<NoticeEntity>>> { it.second.size }
@@ -458,7 +547,7 @@ private fun AnnouncementList(
                     if (index > 0) {
                         Box(Modifier.fillMaxWidth().height(1.dp).background(scheme.onSurface.copy(alpha = .06f)))
                     }
-                    NoticeRow(notice, { onOpen(notice.remoteId) }, embedded = true)
+                    NoticeRow(notice, { onOpen(notice) }, embedded = true)
                 }
             }
         }
@@ -466,9 +555,9 @@ private fun AnnouncementList(
     if (read.isNotEmpty()) {
         val readId = "announcements:read"
         val readExpanded = readId !in collapsedSections
-        FoldableSectionHeader("已读公告", "", readExpanded) { toggleSection(readId) }
+        FoldableSectionHeader("历史通知", "${read.size} 条", readExpanded) { toggleSection(readId) }
         if (readExpanded) {
-            read.forEach { notice -> NoticeRow(notice, onClick = { onOpen(notice.remoteId) }) }
+            read.forEach { notice -> NoticeRow(notice, onClick = { onOpen(notice) }) }
         }
     }
 }
@@ -563,7 +652,7 @@ private fun AssignmentRow(
     val upcoming = !history && due != null
     val dark = isSystemInDarkTheme()
     val accent = when {
-        !upcoming || due == null -> null
+        !upcoming -> null
         due - nowEpochMs <= 86_400_000L -> if (dark) Color(0xFFFFB585) else Color(0xFFA24716)
         else -> if (dark) Color(0xFF98C2FF) else Color(0xFF175CB8)
     }
@@ -571,18 +660,19 @@ private fun AssignmentRow(
         if (completed) Color(0xFF22A06B) else Color(0xFFD14343)
     } else null
     val deadline = when {
+        due != null && assignment.submissionTypes == "date_only" -> formatNoticeTime(due).substringBefore(" ") + " 截止"
         due != null -> "${formatNoticeTime(due)} 截止 · ${assignmentDeadlineLabel(due, nowEpochMs)}"
         assignment.lockAtEpochMs != null -> "未设截止时间 · 锁定 ${formatNoticeTime(assignment.lockAtEpochMs)}"
         else -> "未设截止时间"
     }
     val meta = buildList {
-        if (history) add(if (assignment.locallyCompleted) "本机已完成" else if (completed) "已完成" else "超时未交")
+        if (history) add(if (assignment.locallyCompleted) "本机已完成" else if (completed) "已完成" else if (assignment.submissionState == null) "已截止 · 提交状态未知" else "超时未交")
         add(assignment.courseName)
         formatPoints(assignment.pointsPossible)?.let { add(it) }
         if (!history) assignmentSubmissionLabel(assignment)?.let { add(it) }
     }.joinToString(" · ")
     val description = buildString {
-        if (history) append(if (completed) "已完成，" else "超时未交，")
+        if (history) append(if (completed) "已完成，" else if (assignment.submissionState == null) "已截止，提交状态未知，" else "超时未交，")
         append(assignment.title)
         append("，")
         append(assignment.courseName)
@@ -646,7 +736,9 @@ internal fun AssignmentDetailPage(
         Text("Canvas · ${assignment.courseName}", color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
         val due = assignment.dueAtEpochMs
         Text(
-            if (due != null) {
+            if (due != null && assignment.submissionTypes == "date_only") {
+                formatNoticeTime(due).substringBefore(" ") + " 截止"
+            } else if (due != null) {
                 "${formatNoticeTime(due)} 截止 · ${assignmentDeadlineLabel(due, now)}"
             } else {
                 "未设截止时间"
@@ -677,7 +769,7 @@ internal fun AssignmentDetailPage(
             formatPoints(assignment.pointsPossible)?.let { add(it) }
             assignmentSubmissionLabel(assignment)?.let { add("提交状态：$it") }
             if (assignment.omitFromFinalGrade) add("不计入总评")
-            submissionTypeLabels(assignment.submissionTypes).takeIf { it.isNotBlank() }?.let { add(it) }
+            if (assignment.submissionTypes != "date_only") submissionTypeLabels(assignment.submissionTypes).takeIf { it.isNotBlank() }?.let { add(it) }
         }
         if (meta.isNotEmpty()) {
             Text(meta.joinToString(" · "), color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
@@ -720,6 +812,8 @@ internal fun NoticeDetailPage(
     val uriHandler = LocalUriHandler.current
     val context = LocalContext.current
     val device = notice.sourceId == DEVICE_SOURCE
+    val school = notice.sourceId == ONE_SOURCE_ID
+    val actions = LocalNoticeActions.current
     var openFailed by remember { mutableStateOf(false) }
     SecondaryScreen(if (device) "通知详情" else "公告详情", onClose, horizontal = 16.dp, compactTitle = true) {
         Text(
@@ -729,22 +823,22 @@ internal fun NoticeDetailPage(
             fontWeight = FontWeight.Medium,
         )
         Text(
-            (if (device) notice.courseName else "Canvas · ${notice.courseName}") +
+            (if (device || school) notice.courseName else "Canvas · ${notice.courseName}") +
                 (notice.author?.let { " · $it" } ?: ""),
             color = scheme.onSurfaceVariantSummary,
             style = fonts.footnote1,
         )
         Text(
-            formatNoticeTime(notice.postedAtEpochMs),
+            if (school) formatNoticeTime(notice.postedAtEpochMs).substringBefore(" ") else formatNoticeTime(notice.postedAtEpochMs),
             color = scheme.onSurfaceVariantSummary,
             style = fonts.footnote1,
         )
         Text(
-            notice.body.ifBlank { if (device) "请在原应用查看完整消息。" else "该公告没有正文，请打开原文查看。" },
+            notice.body.ifBlank { if (school) "列表仅提供标题和发布日期。请打开原文查看正文及附件。" else if (device) "请在原应用查看完整消息。" else "该公告没有正文，请打开原文查看。" },
             color = scheme.onSurface,
             style = fonts.body1,
         )
-        if (!device) Text(
+        if (!device && !school) Text(
             "附件和完整排版请打开原文查看。",
             color = scheme.onSurfaceVariantSummary,
             style = fonts.footnote1,
@@ -753,10 +847,11 @@ internal fun NoticeDetailPage(
             HyperChip(
                 label = if (device) "打开${notice.courseName}" else "打开原文",
                 action = ChipAction.Primary,
-                enabled = device || CanvasUrlPolicy.isAllowedWebUrl(notice.originalUrl),
+                enabled = school || device || CanvasUrlPolicy.isAllowedWebUrl(notice.originalUrl),
                 click = {
                     openFailed = false
-                    if (device) openFailed = !openCourseApp(context, notice.courseId)
+                    if (school) actions.onSchool(notice)
+                    else if (device) openFailed = !openDeviceNotice(context, notice)
                     else runCatching { uriHandler.openUri(notice.originalUrl) }
                         .onFailure { openFailed = true }
                 },

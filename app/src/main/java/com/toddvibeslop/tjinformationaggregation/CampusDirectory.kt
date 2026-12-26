@@ -36,7 +36,7 @@ internal data class CampusLink(
     val external: Boolean = false,
 )
 
-private val directory = listOf(
+internal val directory = listOf(
     "教务与课程" to listOf(
         CampusLink("教学一体化系统", "个人课表、考试和成绩", "https://1.tongji.edu.cn/", symbol = Icons.Outlined.CalendarMonth),
         CampusLink("Canvas", "课程公告与作业", "https://canvas.tongji.edu.cn/", R.drawable.campus_canvas),
@@ -63,20 +63,25 @@ private val directory = listOf(
 )
 
 @Composable
-internal fun CampusDirectory(compact: Boolean, onOpen: (CampusLink) -> Unit) {
+internal fun CampusDirectory(compact: Boolean, onOpen: (CampusLink) -> Unit, action: ScheduleMenuAction?,
+                             onClose: () -> Unit, onMore: (androidx.compose.ui.geometry.Rect) -> Unit) {
     val context = LocalContext.current
     var unavailable by remember { mutableStateOf<String?>(null) }
-    ScrollableScreen("其他", compact, bottom = 112.dp) {
+    val favorites = remember { CampusFavorites(context) }
+    fun open(link: CampusLink) {
+        unavailable = null
+        if (link.external) {
+            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.url))) }
+                .onFailure { unavailable = "无法打开网站，请检查浏览器" }
+        } else onOpen(link)
+    }
+    ScrollableScreen("其他", compact, bottom = 112.dp, onMore = onMore) {
+        FavoriteEntries(favorites, ::open)
         for ((category, links) in directory) {
             SettingsSection(category) {
                 links.forEach { link ->
-                    ActionCard(link.title, link.detail, thumbnail = { CampusThumbnail(link) }) {
-                        unavailable = null
-                        if (link.external) {
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.url))) }
-                                .onFailure { unavailable = "无法打开社区网站，请检查浏览器" }
-                        } else onOpen(link)
-                    }
+                    ActionCard(link.title, link.detail, thumbnail = { CampusThumbnail(link) },
+                        onLongClick = { favorites.toggle(link) }) { open(link) }
                 }
             }
         }
@@ -89,10 +94,16 @@ internal fun CampusDirectory(compact: Boolean, onOpen: (CampusLink) -> Unit) {
         }
         unavailable?.let { Text(it, color = scheme.onSurfaceVariantSummary) }
     }
+    androidx.compose.animation.AnimatedVisibility(action != null,
+        enter = androidx.compose.animation.slideInHorizontally(Motion.settle()) { it / 2 } + androidx.compose.animation.fadeIn(Motion.settle()),
+        exit = androidx.compose.animation.slideOutHorizontally(Motion.release()) { it / 2 } + androidx.compose.animation.fadeOut(Motion.release())) {
+        val option = remember { requireNotNull(action) }
+        ManageFavorites(favorites, option, onClose)
+    }
 }
 
 @Composable
-private fun CampusThumbnail(link: CampusLink) {
+internal fun CampusThumbnail(link: CampusLink) {
     val shape = RoundedCornerShape(12.dp)
     val tint = if (androidx.compose.foundation.isSystemInDarkTheme()) Color(0xFF92BCFF) else Color(0xFF2261B9)
     Box(Modifier.size(42.dp).clip(shape)
@@ -101,7 +112,7 @@ private fun CampusThumbnail(link: CampusLink) {
         if (link.artwork != null) {
             Image(painterResource(link.artwork), null, Modifier.size(32.dp))
         } else {
-            Icon(requireNotNull(link.symbol), null, Modifier.size(23.dp), tint = tint)
+            Icon(link.symbol ?: Icons.Outlined.Language, null, Modifier.size(23.dp), tint = tint)
         }
     }
 }
@@ -127,15 +138,24 @@ internal fun openCourseApp(context: Context, packageName: String): Boolean {
 }
 
 @Composable
-internal fun ProfilePage(compact: Boolean, onOpenSchool: () -> Unit) {
-    val context = LocalContext.current
-    val prefs = remember(context) { pushSettings(context) }
-    var permitted by remember { mutableStateOf(hasNotificationAccess(context)) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { permitted = hasNotificationAccess(context) }
+internal fun ProfilePage(compact: Boolean, onOpenSchool: () -> Unit, onManage: () -> Unit) {
     ScrollableScreen("我的", compact, bottom = 112.dp) {
         SettingsSection("学校") {
             ActionCard("学校信息管理", "教务登录、课表、考试与 Canvas", onClick = onOpenSchool)
         }
+        SettingsSection("通知") {
+            ActionCard("通知管理", "同步状态、监听与提醒", onClick = onManage)
+        }
+    }
+}
+
+@Composable
+internal fun ListenerSettings() {
+    val context = LocalContext.current
+    val prefs = remember(context) { pushSettings(context) }
+    var permitted by remember { mutableStateOf(hasNotificationAccess(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { permitted = hasNotificationAccess(context) }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SettingsSection("通知监听") {
             for (source in PushSource.entries) {
                 var enabled by remember(source) { mutableStateOf(prefs.getBoolean(source.packageName, false)) }
@@ -143,7 +163,7 @@ internal fun ProfilePage(compact: Boolean, onOpenSchool: () -> Unit) {
                     enabled = selected
                     prefs.edit().putBoolean(source.packageName, selected).apply()
                     if (selected && !permitted) context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                }, source.label, summary = if (enabled && !permitted) "等待系统授权" else "收集手机收到的课程通知")
+                }, source.label, summary = if (enabled && !permitted) "等待系统授权" else if (enabled && com.toddvibeslop.tjinformationaggregation.notices.connected) "监听已连接" else if (enabled) "等待系统连接" else "收集手机收到的课程通知")
             }
             ActionCard("系统通知访问", if (permitted) "已授权" else "未授权") {
                 context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))

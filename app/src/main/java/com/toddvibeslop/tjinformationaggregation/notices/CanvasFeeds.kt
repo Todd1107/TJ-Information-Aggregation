@@ -129,6 +129,6 @@ internal object CanvasFeedParser {
         val description = CanvasHtml.toPlainText(decode(fields["DESCRIPTION"].orEmpty())).take(100_000)
         return CanvasIncomingAssignment("$id:$assignmentId", id, names[id] ?: "Canvas 日历",
             title, description, due, null, null, null, emptyList(), url, false, null, null, null,
-            CanvasHtml.sha256("$title\n$description\n$due"))
+            CanvasHtml.sha256("$title\n$description\n$due"), dateOnly = date.length == 8)
     }
 }

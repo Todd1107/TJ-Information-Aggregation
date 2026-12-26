@@ -36,21 +36,38 @@ class CourseNotificationListener : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        connected = true
         activeNotifications?.forEach(::onNotificationPosted)
+    }
+
+    override fun onListenerDisconnected() {
+        activeActions.clear()
+        connected = false
+        super.onListenerDisconnected()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val source = PushSource.entries.firstOrNull { it.packageName == sbn.packageName } ?: return
-        if (!pushSettings(this).getBoolean(source.packageName, false)) return
-        val item = deviceNotice(source, sbn.notification, sbn.postTime) ?: return
+        if (!hasNotificationAccess(this) || !pushSettings(this).getBoolean(source.packageName, false)) return
+        val base = deviceNotice(source, sbn.notification, sbn.postTime) ?: return
+        val item = base.copy(remoteId = CanvasHtml.sha256(sbn.key + ":" + sbn.postTime + ":" + base.contentHash))
+        sbn.notification.contentIntent?.let { activeActions[item.remoteId] = it }
         scope.launch {
-            if (pushSettings(applicationContext).getBoolean(source.packageName, false)) {
+            if (hasNotificationAccess(applicationContext) && pushSettings(applicationContext).getBoolean(source.packageName, false)) {
                 saveDeviceNotice(NoticesDatabase.get(applicationContext), item)
             }
         }
     }
 
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        val source = PushSource.entries.firstOrNull { it.packageName == sbn.packageName } ?: return
+        val item = deviceNotice(source, sbn.notification, sbn.postTime) ?: return
+        activeActions.remove(CanvasHtml.sha256(sbn.key + ":" + sbn.postTime + ":" + item.contentHash))
+    }
+
     override fun onDestroy() {
+        connected = false
+        activeActions.clear()
         scope.cancel()
         super.onDestroy()
     }
@@ -78,8 +95,19 @@ internal fun deviceNotice(source: PushSource, notification: Notification, time: 
 internal suspend fun saveDeviceNotice(database: NoticesDatabase, item: NoticeEntity) {
     database.withTransaction {
         val dao = database.noticeDao()
+        val legacy = dao.findNotice(DEVICE_SOURCE, DEVICE_ACCOUNT, item.contentHash)
+        if (legacy?.postedAtEpochMs == item.postedAtEpochMs) return@withTransaction
         if (dao.findNotice(DEVICE_SOURCE, DEVICE_ACCOUNT, item.remoteId) == null) {
             dao.upsertNotices(listOf(item))
         }
     }
+}
+
+@Volatile internal var connected = false
+private val activeActions = java.util.concurrent.ConcurrentHashMap<String, android.app.PendingIntent>()
+
+internal fun openDeviceNotice(context: Context, item: NoticeEntity): Boolean {
+    val action = activeActions[item.remoteId]
+    if (action != null && runCatching { action.send() }.isSuccess) return true
+    return com.toddvibeslop.tjinformationaggregation.openCourseApp(context, item.courseId)
 }

@@ -34,13 +34,15 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.More
 import top.yukonga.miuix.kmp.theme.miuixShape
 
-internal enum class HeaderMenu { Display, More }
+internal enum class HeaderMenu { Display, More, Directory }
 internal enum class CourseView { Week, Day, Overview }
 
 internal enum class ScheduleMenuAction(val label: String) {
     ImportCourses("导入课程"),
     ImportExams("导入考试"),
     CourseSettings("课程设置"),
+    AddFavorite("添加常用"),
+    ManageFavorites("管理常用"),
     Overview("总览"),
     Week("周视图"),
     Day("日视图"),
@@ -158,9 +160,10 @@ internal fun SecondaryScreen(
 @Composable
 internal fun ScrollableScreen(
     title: String, compact: Boolean, horizontal: Dp = 12.dp, bottom: Dp = 24.dp,
-    onClose: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
+    onClose: (() -> Unit)? = null, scroll: androidx.compose.foundation.ScrollState = rememberScrollState(),
+    onMore: ((Rect) -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
 ) {
-    val scroll = rememberScrollState()
     val layer = rememberGraphicsLayer()
     val space = if (compact) 0.dp else 68.dp
     Box(Modifier.fillMaxSize().background(scheme.background).statusBarsPadding()) {
@@ -169,6 +172,16 @@ internal fun ScrollableScreen(
             .padding(horizontal = horizontal).padding(top = 56.dp + space + 8.dp, bottom = bottom),
             verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
         PageTitle(title, scroll, compact, onClose, layer)
+        if (onMore != null) {
+            var anchor by remember { mutableStateOf(Rect.Zero) }
+            Box(Modifier.align(Alignment.TopEnd).height(56.dp).padding(end = 12.dp),
+                contentAlignment = Alignment.Center) {
+                CompositionLocalProvider(LocalHeaderSurface provides { if (compact) 1f else 0f }) {
+                    HyperChip("更多", Modifier.onGloballyPositioned { anchor = it.boundsInRoot() },
+                        icon = MiuixIcons.More) { onMore(anchor) }
+                }
+            }
+        }
     }
 }
 
@@ -231,7 +244,12 @@ internal fun ScheduleMenu(
         val width = minOf(maxWidth, 184.dp * scale)
         val rowHeight = 48.dp * scale
         val viewHeight = 68.dp * scale
-        val mainHeight = if (displayMenu) rowHeight + viewHeight + 17.dp else rowHeight * 3 + 18.dp
+        val entries = if (kind == HeaderMenu.Directory) {
+            listOf(ScheduleMenuAction.AddFavorite, ScheduleMenuAction.ManageFavorites)
+        } else {
+            listOf(ScheduleMenuAction.ImportCourses, ScheduleMenuAction.ImportExams, ScheduleMenuAction.CourseSettings)
+        }
+        val mainHeight = if (displayMenu) rowHeight + viewHeight + 17.dp else rowHeight * entries.size + 15.dp + entries.size.dp
         val subHeight = viewHeight + rowHeight * 2 + 17.dp
         val subTop = rowHeight + 7.dp
         val collapsedHeight = viewHeight + 16.dp
@@ -272,8 +290,7 @@ internal fun ScheduleMenu(
             }
             MenuPanel(layer, Modifier.fillMaxWidth().height(mainHeight), shape, shade, dark) {
                 if (!displayMenu) {
-                    listOf(ScheduleMenuAction.ImportCourses, ScheduleMenuAction.ImportExams,
-                        ScheduleMenuAction.CourseSettings).forEachIndexed { index, action ->
+                    entries.forEachIndexed { index, action ->
                         if (index > 0) MenuDivider()
                         MenuRow(label = action.label, ink = scheme.onSurface, height = rowHeight,
                             rowModifier = Modifier.fillMaxWidth().press { select(action) })

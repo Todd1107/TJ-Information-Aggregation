@@ -1,6 +1,7 @@
 package com.toddvibeslop.tjinformationaggregation.notices.data
 
 import android.content.Context
+import com.toddvibeslop.tjinformationaggregation.notices.Reminders
 import com.toddvibeslop.tjinformationaggregation.notices.CanvasFeeds
 import com.toddvibeslop.tjinformationaggregation.notices.CanvasFeedJob
 import com.toddvibeslop.tjinformationaggregation.notices.CanvasFeedParser
@@ -138,12 +139,16 @@ class CanvasNoticesRepository(
         if (existing?.userId != null && feeds.userId != existing.userId) {
             return@withLock CanvasSyncOutcome(false, "网页账号和本机 Canvas 账号不一致，请核对登录账号")
         }
+        val mergedFeeds = if (existing?.feeds != null && feeds.courses.size < feeds.total) {
+            val courses = (feeds.courses + existing.feeds.courses).distinctBy { it.courseId }
+            feeds.copy(courses = courses, total = maxOf(courses.size, feeds.total))
+        } else feeds
         val credential = (existing ?: CanvasCredential("", UUID.randomUUID().toString()))
-            .copy(feeds = feeds, userId = existing?.userId ?: feeds.userId)
+            .copy(feeds = mergedFeeds, userId = existing?.userId ?: feeds.userId)
         credentialStore.save(credential)
         _accountKey.value = credential.accountKey
         CanvasFeedJob.schedule(context)
-        syncFeeds(credential.accountKey, feeds)
+        syncFeeds(credential.accountKey, mergedFeeds)
     }
 
     suspend fun refreshSubscriptions() = mutex.withLock {
@@ -158,6 +163,7 @@ class CanvasNoticesRepository(
         val transport = UrlConnectionCanvasHttpTransport()
         val announcements = mutableListOf<CanvasIncomingNotice>()
         var successful = 0
+        val failedCourses = mutableListOf<String>()
         val calendar = withContext(Dispatchers.IO) {
             feeds.validate()
             for (course in feeds.courses) {
@@ -167,6 +173,7 @@ class CanvasNoticesRepository(
                     successful++
                 } catch (error: Exception) {
                     if (error is CancellationException) throw error
+                    failedCourses += course.name
                 }
             }
             ensureActive()
@@ -185,7 +192,7 @@ class CanvasNoticesRepository(
             append("公告订阅 $successful/${feeds.total} 门 · 日历 ")
             append(calendar?.let { "作业 ${it.size} 项" } ?: "刷新失败")
             if (missing > 0) append("\n$missing 门未找到订阅入口")
-            if (failures > 0) append("\n$failures 门读取失败")
+            if (failures > 0) append("\n$failures 门读取失败 · ${failedCourses.joinToString("、")}")
         }
         database.withTransaction {
             val oldNotices = dao.listNotices(CANVAS_SOURCE_ID, key)
@@ -210,6 +217,13 @@ class CanvasNoticesRepository(
                                 java.time.Instant.ofEpochMilli(originalDue).atZone(zone).toLocalDate() ==
                                     java.time.Instant.ofEpochMilli(requireNotNull(item.dueAtEpochMs)).atZone(zone).toLocalDate()
                             } ?: item.dueAtEpochMs,
+                            submissionTypes = when {
+                                original.submissionState != null -> original.submissionTypes
+                                item.submissionTypes == "date_only" && original.dueAtEpochMs != item.dueAtEpochMs &&
+                                    original.dueAtEpochMs != null && original.submissionTypes != "date_only" &&
+                                    original.dueAtEpochMs / 86400000L == item.dueAtEpochMs!! / 86400000L -> original.submissionTypes
+                                else -> item.submissionTypes
+                            },
                             description = item.description.ifBlank { original.description },
                             fetchedAtEpochMs = nowMs,
                         )
@@ -226,6 +240,7 @@ class CanvasNoticesRepository(
                 cooldownUntilEpochMs = null,
             ))
         }
+        if (anySuccess) Reminders.refresh(context, key, previous.lastSuccessAtEpochMs == null)
         return CanvasSyncOutcome(anySuccess, report)
     }
 
@@ -396,13 +411,20 @@ class CanvasNoticesRepository(
                 dao.deleteCourses(CANVAS_SOURCE_ID, accountKey)
                 dao.upsertCourses(courseEntities)
             }
-            if (merged.isNotEmpty()) dao.upsertNotices(merged)
+            if (merged.isNotEmpty()) {
+                val current = dao.listNotices(CANVAS_SOURCE_ID, accountKey).associateBy { it.remoteId }
+                dao.upsertNotices(merged.map { item ->
+                    val prior = current[item.remoteId] ?: return@map item
+                    item.copy(isRead = prior.isRead, readAtEpochMs = prior.readAtEpochMs)
+                })
+            }
             // Assignments are fetched as a complete published list for all active courses;
             // replacing the partition removes assignments that were unpublished or deleted.
             dao.deleteAssignments(CANVAS_SOURCE_ID, accountKey)
             if (mergedAssignments.isNotEmpty()) dao.upsertAssignments(mergedAssignments)
             dao.upsertSyncState(successState)
         }
+        Reminders.refresh(context, key = accountKey, baseline = previousState.lastSuccessAtEpochMs == null)
         val noticeDetail = if (updatedCount > 0) "，更新 $updatedCount 条" else ""
         val assignmentDetail = if (updatedAssignmentCount > 0) "，更新 $updatedAssignmentCount 项" else ""
         return CanvasSyncOutcome(
@@ -488,11 +510,13 @@ class CanvasNoticesRepository(
 
     private suspend fun deleteAccountData(accountKey: String) {
         database.withTransaction {
+            dao.deleteFlags(CANVAS_SOURCE_ID, accountKey)
             dao.deleteNotices(CANVAS_SOURCE_ID, accountKey)
             dao.deleteAssignments(CANVAS_SOURCE_ID, accountKey)
             dao.deleteCourses(CANVAS_SOURCE_ID, accountKey)
             dao.deleteSyncState(CANVAS_SOURCE_ID, accountKey)
         }
+        Reminders.clear(context, accountKey)
     }
 
     private fun CanvasCourse.toEntity(accountKey: String, cachedAt: Long) = CanvasCourseEntity(

@@ -38,7 +38,7 @@ object AssignmentMerge {
                 lockAtEpochMs = assignment.lockAtEpochMs,
                 unlockAtEpochMs = assignment.unlockAtEpochMs,
                 pointsPossible = assignment.pointsPossible,
-                submissionTypes = assignment.submissionTypes.joinToString(","),
+                submissionTypes = if (assignment.dateOnly) "date_only" else assignment.submissionTypes.joinToString(","),
                 originalUrl = assignment.originalUrl,
                 omitFromFinalGrade = assignment.omitFromFinalGrade,
                 submittedAtEpochMs = assignment.submittedAtEpochMs,

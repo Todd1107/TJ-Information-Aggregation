@@ -96,7 +96,7 @@ internal fun SchoolManagementPage(
         }
         if (accountExpanded) {
             if (confirmSwitch) {
-                InfoCard("要切换网页账户吗？", "当前学校网页会退出，下次需要重新登录。原账户的课表和考试仍保存在本机。")
+                InfoCard("要切换网页账户吗？", "所有校内网页的共享登录状态都会清除，包括 Canvas 网页。原账户的课表和考试仍保存在本机。")
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     HyperChip("取消") { confirmSwitch = false }
                     HyperChip("确认切换", action = ChipAction.Destructive) {
@@ -134,10 +134,10 @@ internal fun SettingsSection(label: String, content: @Composable ColumnScope.() 
 @Composable
 internal fun ActionCard(
     title: String, detail: String, action: String? = null,
-    thumbnail: (@Composable () -> Unit)? = null, onClick: () -> Unit,
+    thumbnail: (@Composable () -> Unit)? = null, onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().press(click = onClick).padding(16.dp),
+        Modifier.fillMaxWidth().press(longClick = onLongClick, click = onClick).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

@@ -69,6 +69,7 @@ internal fun SchoolWebScreen(
     purpose: WebPurpose,
     viewModel: SchoolViewModel,
     onClose: () -> Unit,
+    announcement: com.toddvibeslop.tjinformationaggregation.notices.data.NoticeEntity? = null,
     site: com.toddvibeslop.tjinformationaggregation.CampusLink? = null,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -82,8 +83,9 @@ internal fun SchoolWebScreen(
         val uri = Uri.parse(url)
         val host = uri.host.orEmpty()
         return uri.scheme == "https" && uri.userInfo == null && uri.port in listOf(-1, 443) &&
-            (host == "tongji.edu.cn" || host.endsWith(".tongji.edu.cn"))
+            (host == Uri.parse(initialUrl).host || host == "iam.tongji.edu.cn")
     }
+    val one = initialUrl == com.toddvibeslop.tjinformationaggregation.notices.ONE_URL
     val expectedExtractionUrl = when (purpose.kind) {
         ImportKind.TIMETABLE -> TongjiSchoolConfig.TIMETABLE_URL
         ImportKind.EXAM -> TongjiSchoolConfig.EXAM_URL
@@ -136,7 +138,7 @@ internal fun SchoolWebScreen(
                     blockNavigation(view, url, true)
 
                 private fun blockNavigation(view: WebView, url: String, isGet: Boolean): Boolean {
-                    if (isGet && site == null) {
+                    if (isGet) {
                         SchoolWebPolicy.upgradeSchoolRedirect(url)?.let {
                             view.loadUrl(it)
                             return true
@@ -155,6 +157,7 @@ internal fun SchoolWebScreen(
                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                     if (!allowed(url)) {
                         view.stopLoading()
+                        loadFailed = true
                         ready = false
                         status = "已阻止离开学校白名单页面。"
                         return
@@ -221,6 +224,24 @@ internal fun SchoolWebScreen(
         onClose()
     }
 
+    var oneResult by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(one, retryGeneration) {
+        if (!one) return@LaunchedEffect
+        oneResult = null
+        val message = try {
+            kotlinx.coroutines.withTimeout(45000) {
+                com.toddvibeslop.tjinformationaggregation.notices.readOneAnnouncements(webView, announcement)
+            }
+        } catch (_: kotlinx.coroutines.TimeoutCancellationException) {
+            "请完成认证或重试"
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            "公告读取失败，请检查页面后重试"
+        }
+        oneResult = message
+        if (announcement == null && message.startsWith("已更新")) close()
+    }
     DisposableEffect(webView) {
         onDispose {
             webView.stopLoading()
@@ -303,6 +324,15 @@ internal fun SchoolWebScreen(
             }
             if (webView.canGoBack()) {
                 HyperChip("后退", icon = MiuixIcons.ChevronBackward, click = { webView.goBack() })
+            }
+        }
+        if (one && !loadFailed) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(oneResult ?: "请完成登录，正在读取通知公告", Modifier.weight(1f), style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
+                if (oneResult != null) HyperChip("重试") {
+                    webView.loadUrl(initialUrl)
+                    retryGeneration++
+                }
             }
         }
         if (purpose.kind != null || loadFailed) {

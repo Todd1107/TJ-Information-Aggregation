@@ -58,6 +58,7 @@ data class CanvasIncomingAssignment(
     val submissionState: String?,
     val excused: Boolean?,
     val contentHash: String,
+    val dateOnly: Boolean = false,
 )
 
 data class CanvasSyncOutcome(

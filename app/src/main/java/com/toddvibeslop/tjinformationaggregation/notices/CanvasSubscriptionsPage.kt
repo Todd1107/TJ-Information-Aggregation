@@ -36,6 +36,10 @@ private fun allowedPage(uri: Uri): Boolean =
 @Composable
 internal fun CanvasSubscriptionsPage(onClose: () -> Unit, onSubscribe: (CanvasFeeds) -> Unit) {
     val context = LocalContext.current
+    val previous by produceState<CanvasFeeds?>(null) {
+        value = com.toddvibeslop.tjinformationaggregation.notices.data.CanvasCredentialStore(context).load()?.feeds
+    }
+    var preview by remember { mutableStateOf<CanvasFeeds?>(null) }
     var status by remember { mutableStateOf("打开日历或课程，点检查。") }
     var checking by remember { mutableStateOf(false) }
     var scanning by remember { mutableStateOf(false) }
@@ -63,6 +67,7 @@ internal fun CanvasSubscriptionsPage(onClose: () -> Unit, onSubscribe: (CanvasFe
                 }
 
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                    preview = null
                     page++
                     checking = false
                     scanning = false
@@ -99,7 +104,12 @@ internal fun CanvasSubscriptionsPage(onClose: () -> Unit, onSubscribe: (CanvasFe
                             if (generation == page) {
                                 val feeds = runCatching { Json.decodeFromString<CanvasFeeds>(raw).also { it.validate() } }.getOrNull()
                                 if (feeds == null) status = "订阅地址校验失败"
-                                else onSubscribe(feeds)
+                                else {
+                                    preview = feeds
+                                    val before = previous?.courses.orEmpty().map { it.courseId }.toSet()
+                                    val after = feeds.courses.map { it.courseId }.toSet()
+                                    status = "公告 ${after.size}/${feeds.total} 门 · 新增 ${(after - before).size} · 未发现 ${(before - after).size}"
+                                }
                             }
                         }
                     } else if (progress.isNotEmpty()) {
@@ -155,6 +165,10 @@ internal fun CanvasSubscriptionsPage(onClose: () -> Unit, onSubscribe: (CanvasFe
         Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(12.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(status, Modifier.weight(1f), style = fonts.footnote1, color = scheme.onSurface)
+            if (preview != null) {
+                HyperChip("确认同步", action = ChipAction.Primary) { preview?.let(onSubscribe) }
+                HyperChip("取消") { preview = null; status = "已取消" }
+            } else {
             HyperChip("订阅并同步", action = ChipAction.Primary, enabled = !checking && !scanning) {
                 val uri = Uri.parse(web.url.orEmpty())
                 if (allowedPage(uri) && uri.host == CanvasUrlPolicy.HOST && uri.path == "/calendar") {
@@ -169,6 +183,7 @@ internal fun CanvasSubscriptionsPage(onClose: () -> Unit, onSubscribe: (CanvasFe
                     checking = true
                     status = "正在检查"
                 } else status = "请先打开日历或课程公告"
+            }
             }
         }
     }
