@@ -42,3 +42,19 @@
 4. 如果需要收集学习通或知到的消息，在「我的 → 通知管理」开启对应的监听开关，并授予系统通知访问权限。
 
 课表、通知缓存和个人标记保存在手机上。断网时仍可查看已导入的课表和已缓存的通知。
+
+## 开源项目与致谢
+
+聚·济使用了以下开源项目。感谢维护者和贡献者。
+
+| 项目 | 在聚·济中的用途 |
+| --- | --- |
+| [Miuix](https://github.com/compose-miuix-ui/miuix) | 界面组件、主题和图标 |
+| [AndroidX](https://github.com/androidx/androidx) | Jetpack Compose 界面、Material 图标、Activity、Lifecycle、ViewModel 和 Room 本地数据库 |
+| [Kotlin](https://github.com/JetBrains/kotlin) | 应用开发语言及 Compose、序列化编译插件 |
+| [kotlinx.coroutines](https://github.com/Kotlin/kotlinx.coroutines) | 异步同步任务和界面状态更新 |
+| [kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization) | JSON 数据解析与保存 |
+
+构建和测试使用 [Gradle](https://github.com/gradle/gradle)、[Foojay Toolchains](https://github.com/gradle/foojay-toolchains)、[KSP](https://github.com/google/ksp)、[JUnit 4](https://github.com/junit-team/junit4) 和 [AndroidX Test](https://github.com/android/android-test)。
+
+校园导航的分类和缩略图布局参考了[济你太美](https://www.tongji.icu/)。学校登录的开发文档引用了 [AppAuth Android](https://github.com/openid/AppAuth-Android) 的认证流程说明。
