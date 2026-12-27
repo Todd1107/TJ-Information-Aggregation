@@ -19,6 +19,7 @@ internal class NoticeActions(
     val channel: String?,
     val visible: Boolean,
     val oneStatus: OneStatus,
+    val reading: Triple<String, String, String>?,
     val onUpdated: () -> Unit,
     val onSchool: (NoticeEntity?) -> Unit,
     val onChange: (List<NoticeEntity>, String) -> Unit,

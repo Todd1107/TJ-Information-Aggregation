@@ -22,6 +22,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -43,8 +46,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clipToBounds
+import androidx.activity.compose.BackHandler
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -126,7 +132,7 @@ class MainActivity : ComponentActivity() {
 }
 
 internal enum class Section(val title: String, val icon: () -> ImageVector, val headline: String, val hint: String = "") {
-    Schedule("课表", { Icons.Filled.CalendarMonth }, "还没有课表", "点右上角导入课程"),
+    Schedule("课表", { Icons.Filled.CalendarMonth }, "还没有课表", "点右上角「更多」导入课程"),
     Notices("通知", { Icons.Filled.Notifications }, "暂无通知", "连接 Canvas 后可手动同步课程公告"),
     More("其他", { Icons.Filled.GridView }, "暂无其他功能"),
     Profile("我的", { Icons.Filled.Person }, "学校网页导入"),
@@ -187,10 +193,11 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         val today = remember { LocalDate.now() }
         val calendarPrefs = remember(context) { calendarPreferences(context) }
         var hasCalendar by remember { mutableStateOf(calendarPrefs.getBoolean("tongji_2026_1", false)) }
-        var manageOpen by remember { mutableStateOf(false) }
-        var schoolOpen by remember { mutableStateOf(false) }
-        var canvasSettingsOpen by remember { mutableStateOf(false) }
-        var settingsOpen by remember { mutableStateOf(false) }
+        var profileRoute by rememberSaveable { mutableStateOf<ProfileRoute?>(null) }
+        val manageOpen = profileRoute == ProfileRoute.Notifications
+        val schoolOpen = profileRoute == ProfileRoute.School
+        var canvasSettingsOpen by rememberSaveable { mutableStateOf(false) }
+        var settingsOpen by rememberSaveable { mutableStateOf(false) }
         val localDao = remember(noticesRequested) {
             if (noticesRequested) NoticesDatabase.get(context).noticeDao() else null
         }
@@ -206,9 +213,9 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         val flags = remember(localDao) { localDao?.flags() }?.collectAsState(initial = emptyList())?.value.orEmpty()
         var site by remember { mutableStateOf<CampusLink?>(null) }
         var original by remember { mutableStateOf<NoticeEntity?>(null) }
-        var selectedNoticeId by remember { mutableStateOf<NoticeEntity?>(null) }
+        var selectedNoticeId by rememberSaveable { mutableStateOf<Triple<String, String, String>?>(null) }
         val allNotices = noticesState.notices + deviceNotices + schoolNotices.orEmpty()
-        val selectedNotice = allNotices.firstOrNull { it.identity == selectedNoticeId?.identity }
+        val selectedNotice = allNotices.firstOrNull { it.identity == selectedNoticeId }
         fun markRead(item: NoticeEntity, read: Boolean) {
             scope.launch {
                 localDao?.setRead(item.sourceId, item.accountKey, item.remoteId, read,
@@ -216,7 +223,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                 if (item.sourceId != DEVICE_SOURCE) Reminders.refresh(context)
             }
         }
-        var selectedAssignmentId by remember { mutableStateOf<Pair<String, String>?>(null) }
+        var selectedAssignmentId by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
         val selectedAssignment = noticesState.assignments.firstOrNull { (it.accountKey to it.remoteId) == selectedAssignmentId }
         val channel = destination?.getStringExtra("channel")
         LaunchedEffect(destination, allNotices, noticesState.assignments, noticesState.loading, schoolNotices) {
@@ -225,11 +232,14 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
             val id = destination.getStringExtra("item")
             val owner = destination.getStringExtra("account")
             if (channel == "deadline") {
+                selectedNoticeId = null
                 selectedAssignmentId = noticesState.assignments.firstOrNull { it.accountKey == owner && it.remoteId == id }
                     ?.let { it.accountKey to it.remoteId }
             } else {
-                selectedNoticeId = allNotices.firstOrNull { it.sourceId == channel && it.accountKey == owner && it.remoteId == id }
-                selectedNoticeId?.let { markRead(it, true) }
+                selectedAssignmentId = null
+                val target = allNotices.firstOrNull { it.sourceId == channel && it.accountKey == owner && it.remoteId == id }
+                selectedNoticeId = target?.identity
+                target?.let { markRead(it, true) }
             }
             consume()
         }
@@ -253,11 +263,13 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         ReportDrawnWhen { schedule is ScheduleStartup.Ready }
         var subscriptionsOpen by remember { mutableStateOf(false) }
         var webTask by remember { mutableStateOf<WebPurpose?>(null) }
-        val captureBackdrop = !(manageOpen || schoolOpen || canvasSettingsOpen || settingsOpen ||
-            selectedNoticeId != null || selectedAssignmentId != null || site != null || webTask != null ||
+        val split = windowLayout.rail
+        val captureBackdrop = !((!split && (manageOpen || schoolOpen || selectedNoticeId != null || selectedAssignmentId != null)) ||
+            canvasSettingsOpen || settingsOpen || site != null || webTask != null ||
             importState !is ImportState.Idle)
         val oneStatus = remember { OneStatus().apply { last = oneSettings.getLong("last", 0L) } }
         val actions = NoticeActions(schoolNotices.orEmpty(), flags, channel, captureBackdrop, oneStatus,
+            reading = selectedNotice?.identity.takeIf { split },
             onUpdated = { account = oneSettings.getString("account", null) }, onSchool = {
             original = it
             site = CampusLink("教务公告", "1 系统", ONE_URL)
@@ -269,14 +281,73 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         CompositionLocalProvider(LocalNoticeActions provides actions) {
         Box(Modifier.fillMaxSize().background(scheme.background)) {
             if (schedule is ScheduleStartup.Ready) OneRefresh(actions, showCard = false)
+            val profilePane: @Composable () -> Unit = {
+                SecondaryPage(visible = manageOpen) {
+                    NotificationSettings(noticesState, deviceNotices, onClose = { if (profileRoute == ProfileRoute.Notifications) profileRoute = null },
+                        onCanvas = { canvasSettingsOpen = true })
+                }
+                SecondaryPage(visible = schoolOpen) {
+                    val canUndoTimetable by viewModel.canUndoTimetable.collectAsState()
+                    val canUndoExams by viewModel.canUndoExams.collectAsState()
+                    SchoolManagementPage(
+                        onClose = { if (profileRoute == ProfileRoute.School) profileRoute = null },
+                        timetable = timetable,
+                        exams = exams,
+                        canUndoTimetable = canUndoTimetable,
+                        canUndoExams = canUndoExams,
+                        onLogin = { if (profileRoute == ProfileRoute.School) webTask = WebPurpose.LOGIN },
+                        onVerifyLogin = { actions.onSchool(null) },
+                        onImportTimetable = { if (profileRoute == ProfileRoute.School) webTask = WebPurpose.TIMETABLE },
+                        onImportExam = { if (profileRoute == ProfileRoute.School) webTask = WebPurpose.EXAM },
+                        onUndoTimetable = { viewModel.undo(com.toddvibeslop.tjinformationaggregation.school.model.ImportKind.TIMETABLE) },
+                        onUndoExams = { viewModel.undo(com.toddvibeslop.tjinformationaggregation.school.model.ImportKind.EXAM) },
+                        onOpenCanvasSettings = {
+                            noticesRequested = true
+                            canvasSettingsOpen = true
+                        },
+                        onSwitchAccount = {
+                            if (viewModel.startNewAccount()) {
+                                account?.let { Reminders.clear(context, it) }
+                                oneSettings.edit().clear().apply()
+                                account = null
+                                oneStatus.last = 0L
+                                scope.launch {
+                                    com.toddvibeslop.tjinformationaggregation.school.web.SchoolLoginStore(context).clear()
+                                    CookieManager.getInstance().removeAllCookies { webTask = WebPurpose.LOGIN }
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+            val noticePane: @Composable () -> Unit = {
+                SecondaryDestination(selectedNotice, "公告详情") { notice ->
+                    NoticeDetailPage(
+                        notice = notice,
+                        onClose = { selectedNoticeId = null },
+                        onToggleRead = { markRead(notice, !notice.isRead) },
+                    )
+                }
+                SecondaryDestination(selectedAssignment, "作业详情") { assignment ->
+                    AssignmentDetailPage(
+                        assignment = assignment,
+                        onSetCompleted = { noticesViewModel?.setAssignmentCompletion(assignment, it) },
+                        onClose = { selectedAssignmentId = null },
+                    )
+                }
+            }
             CampusContent(
+                profilePane = if (split && (manageOpen || schoolOpen)) profilePane else null,
+                noticePane = if (split && (selectedNotice != null || selectedAssignment != null)) noticePane else null,
+                clearNotice = { selectedAssignmentId = null; selectedNoticeId = null },
+                clearProfile = { profileRoute = null },
                 display = display,
                 loading = schedule is ScheduleStartup.Loading,
                 today = today,
-                onOpenTimetable = { webTask = WebPurpose.TIMETABLE },
-                onOpenExam = { webTask = WebPurpose.EXAM },
-                onOpenSchool = { schoolOpen = true },
-                onManage = { noticesRequested = true; manageOpen = true },
+                onOpenTimetable = { if (profileRoute == null) webTask = WebPurpose.TIMETABLE },
+                onOpenExam = { if (profileRoute == null) webTask = WebPurpose.EXAM },
+                onOpenSchool = { profileRoute = ProfileRoute.School },
+                onManage = { noticesRequested = true; profileRoute = ProfileRoute.Notifications },
                 onOpenSettings = { settingsOpen = true },
                 noticesState = noticesState,
                 deviceNotices = deviceNotices,
@@ -284,56 +355,21 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                 onSyncNotices = { noticesViewModel?.syncNow() },
                 onMarkAllRead = { noticesViewModel?.markAllRead() },
                 onOpenNotice = { item ->
-                    selectedNoticeId = item
+                    selectedAssignmentId = null
+                    selectedNoticeId = item.identity
                     markRead(item, true)
                 },
-                onOpenAssignment = { remoteId -> selectedAssignmentId = noticesState.assignments.firstOrNull { it.remoteId == remoteId }?.let { it.accountKey to remoteId } },
+                onOpenAssignment = { remoteId -> selectedNoticeId = null; selectedAssignmentId = noticesState.assignments.firstOrNull { it.remoteId == remoteId }?.let { it.accountKey to remoteId } },
                 onOpenCanvasSettings = {
                     noticesRequested = true
-                    schoolOpen = false
+                    profileRoute = null
                     canvasSettingsOpen = true
                 },
                 onInitializeNotices = { noticesRequested = true },
                 captureBackdrop = captureBackdrop,
                 onDismissNoticeMessage = { noticesViewModel?.dismissMessage() },
             )
-            SecondaryPage(visible = manageOpen) {
-                NotificationSettings(noticesState, deviceNotices, onClose = { manageOpen = false },
-                    onCanvas = { canvasSettingsOpen = true })
-            }
-            SecondaryPage(visible = schoolOpen) {
-                val canUndoTimetable by viewModel.canUndoTimetable.collectAsState()
-                val canUndoExams by viewModel.canUndoExams.collectAsState()
-                SchoolManagementPage(
-                    onClose = { schoolOpen = false },
-                    timetable = timetable,
-                    exams = exams,
-                    canUndoTimetable = canUndoTimetable,
-                    canUndoExams = canUndoExams,
-                    onLogin = { webTask = WebPurpose.LOGIN },
-                    onVerifyLogin = { actions.onSchool(null) },
-                    onImportTimetable = { webTask = WebPurpose.TIMETABLE },
-                    onImportExam = { webTask = WebPurpose.EXAM },
-                    onUndoTimetable = { viewModel.undo(com.toddvibeslop.tjinformationaggregation.school.model.ImportKind.TIMETABLE) },
-                    onUndoExams = { viewModel.undo(com.toddvibeslop.tjinformationaggregation.school.model.ImportKind.EXAM) },
-                    onOpenCanvasSettings = {
-                        noticesRequested = true
-                        canvasSettingsOpen = true
-                    },
-                    onSwitchAccount = {
-                        if (viewModel.startNewAccount()) {
-                            account?.let { Reminders.clear(context, it) }
-                            oneSettings.edit().clear().apply()
-                            account = null
-                            oneStatus.last = 0L
-                            scope.launch {
-                                com.toddvibeslop.tjinformationaggregation.school.web.SchoolLoginStore(context).clear()
-                                CookieManager.getInstance().removeAllCookies { webTask = WebPurpose.LOGIN }
-                            }
-                        }
-                    },
-                )
-            }
+            if (!split) profilePane()
             SecondaryPage(visible = canvasSettingsOpen) {
                 CanvasSettingsPage(
                     state = noticesState,
@@ -348,7 +384,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                 CanvasSubscriptionsPage(onClose = { subscriptionsOpen = false }, onSubscribe = {
                     subscriptionsOpen = false
                     canvasSettingsOpen = false
-                    schoolOpen = false
+                    profileRoute = null
                     noticesViewModel?.subscribe(it)
                 })
             }
@@ -358,20 +394,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                     hasCalendar = true
                 }, onClose = { settingsOpen = false })
             }
-            SecondaryDestination(selectedNotice, "公告详情") { notice ->
-                NoticeDetailPage(
-                    notice = notice,
-                    onClose = { selectedNoticeId = null },
-                    onToggleRead = { markRead(notice, !notice.isRead) },
-                )
-            }
-            SecondaryDestination(selectedAssignment, "作业详情") { assignment ->
-                AssignmentDetailPage(
-                    assignment = assignment,
-                    onSetCompleted = { noticesViewModel?.setAssignmentCompletion(assignment, it) },
-                    onClose = { selectedAssignmentId = null },
-                )
-            }
+            if (!split) noticePane()
             when (val state = importState) {
                 is ImportState.Preview -> ImportPreviewOverlay(
                     pending = state.pending,
@@ -396,6 +419,8 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
     }
 }
 
+private enum class ProfileRoute { School, Notifications }
+
 private sealed interface ScheduleStartup {
     data object Loading : ScheduleStartup
     data class Ready(val display: ScheduleDisplay?) : ScheduleStartup
@@ -419,19 +444,49 @@ private fun <T : Any> SecondaryDestination(page: T?, label: String, content: @Co
         },
         label = label,
     ) { item ->
-        if (item != null) content(item)
+        if (item != null) Box(Modifier.fillMaxSize().pageInput(transition.targetState == EnterExitState.Visible)) {
+            content(item)
+        }
+    }
+}
+
+// A leaving page remains composed until its slide ends. Intercept taps before its old controls see them.
+private fun Modifier.pageInput(active: Boolean) = pointerInput(active) {
+    awaitPointerEventScope {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (!active) event.changes.forEach { it.consume() }
+        }
     }
 }
 
 @Composable
 private fun SecondaryPage(visible: Boolean, content: @Composable () -> Unit) {
     AnimatedVisibility(visible, enter = secondaryEnter(), exit = secondaryExit()) {
-        content()
+        Box(Modifier.fillMaxSize().pageInput(transition.targetState == EnterExitState.Visible)) { content() }
+    }
+}
+
+@Composable
+private fun CampusPager(
+    pager: PagerState, vertical: Boolean, modifier: Modifier, userScrollEnabled: Boolean,
+    content: @Composable (Int) -> Unit,
+) {
+    // Vertical gestures belong to the timetable or lists. The rail drives the outer vertical pager.
+    if (vertical) {
+        VerticalPager(pager, modifier.statusBarsPadding().navigationBarsPadding().clipToBounds(), userScrollEnabled = false) { content(it) }
+    } else {
+        HorizontalPager(pager, modifier, userScrollEnabled = userScrollEnabled,
+            flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = Motion.paging)) { content(it) }
     }
 }
 
 @Composable
 private fun CampusContent(
+    profilePane: (@Composable () -> Unit)?,
+    noticePane: (@Composable () -> Unit)?,
+    clearNotice: () -> Unit,
+    clearProfile: () -> Unit,
     display: ScheduleDisplay?,
     loading: Boolean,
     today: LocalDate,
@@ -459,46 +514,64 @@ private fun CampusContent(
         rememberPagerState(initialPage = (display?.homeWeek ?: 1) - 1) { display?.totalWeeks ?: 1 }
     }
     var courseView by rememberSaveable { mutableStateOf(CourseView.Week) }
-    var selected by remember { mutableStateOf<ScheduleOccurrence?>(null) }
+    val layout = windowLayout
+    var selected by remember(display?.key) { mutableStateOf<ScheduleOccurrence?>(null) }
     var dismissing by remember { mutableStateOf(false) }
-    val blur by animateDpAsState(if (selected != null && !dismissing) 12.dp else 0.dp, Motion.settle())
+    val blur by animateDpAsState(if (!layout.tablet && selected != null && !dismissing) 12.dp else 0.dp, Motion.settle())
     val layer = rememberGraphicsLayer()
     var anchor by remember { mutableStateOf(Rect.Zero) }
     var menu by remember { mutableStateOf<HeaderMenu?>(null) }
     var favoriteAction by remember { mutableStateOf<ScheduleMenuAction?>(null) }
     var closing by remember { mutableStateOf(false) }
-    val compact = with(LocalDensity.current) {
+    val rail = layout.rail
+    LaunchedEffect(weeks.settledPage, courseView, pager.settledPage) {
+        if (layout.tablet) selected = null
+    }
+    BackHandler(layout.tablet && selected != null && menu == null && captureBackdrop) { selected = null }
+    LaunchedEffect(pager.settledPage, rail) {
+        if (rail && channel == null) {
+            if (pager.settledPage != Section.Notices.ordinal) clearNotice()
+            if (pager.settledPage != Section.Profile.ordinal) clearProfile()
+        }
+    }
+    val compact = rail || with(LocalDensity.current) {
         LocalWindowInfo.current.containerSize.height.toDp() < 560.dp
     }
     Box(Modifier.fillMaxSize().background(scheme.background).blur(blur)) {
-        HorizontalPager(
-            pager,
+        CampusPager(
+            pager, rail,
             Modifier.fillMaxSize()
                 .then(if (captureBackdrop) Modifier else Modifier.clearAndSetSemantics {})
                 .capture(layer) {
-                    !loading && captureBackdrop && !pager.isScrollInProgress && !weeks.isScrollInProgress
+                    (!rail || menu != null) && !loading && captureBackdrop && !pager.isScrollInProgress && !weeks.isScrollInProgress
                 },
-            flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = Motion.paging),
             userScrollEnabled = menu == null && favoriteAction == null && pager.settledPage != 0,
         ) { index ->
             val section = Section.entries[index]
-            Box(Modifier.fillMaxSize()) {
+            val pane = when (section) {
+                Section.Notices -> noticePane
+                Section.Profile -> profilePane
+                else -> null
+            }
+            Row(Modifier.fillMaxSize().padding(start = if (rail) 100.dp else 0.dp)) {
+            Box(Modifier.weight(1f).fillMaxHeight()) {
                 when (section) {
                     Section.Schedule -> {
                         if (loading) {
                             Spacer(Modifier.fillMaxSize())
                         } else if (display == null || (courseView != CourseView.Overview && display.entries.isEmpty() && display.examsByWeek.isEmpty())) {
-                            Placeholder(Section.Schedule, compact = true)
+                            Placeholder(Section.Schedule, compact = true, onOpenTimetable, onOpenExam)
                         } else {
                             if (courseView == CourseView.Overview) {
                                 ScheduleOverview(display) { selected = it }
                             } else {
-                                Schedule(display, weeks, today, courseView) { selected = it }
+                                Schedule(display, weeks, today, courseView, selected?.entry?.id.takeIf { layout.tablet }) { selected = it }
                             }
                         }
                     }
                     Section.Notices -> NoticesPage(
                         compact = compact,
+                        onFilterChange = clearNotice,
                         state = noticesState,
                         deviceNotices = deviceNotices,
                         onSync = onSyncNotices,
@@ -515,7 +588,7 @@ private fun CampusContent(
                             menu = HeaderMenu.Directory
                         }
                     }
-                    Section.Profile -> ProfilePage(compact, onOpenSchool = onOpenSchool, onManage = onManage)
+                    Section.Profile -> ProfilePage(compact, onOpenSchool = onOpenSchool, onManage = onManage, inline = pane != null)
                 }
                 if (section == Section.Schedule) CampusHeader(
                     section, compact, weeks, menu != null,
@@ -529,17 +602,41 @@ private fun CampusContent(
                     }
                 }
             }
+            if (section == Section.Schedule && layout.tablet) {
+                val available = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+                val width = (available * .27f).coerceIn(228.dp, 296.dp)
+                AnimatedVisibility(selected != null,
+                    enter = expandHorizontally(expandFrom = Alignment.End, animationSpec = Motion.settle()) + fadeIn(),
+                    exit = shrinkHorizontally(shrinkTowards = Alignment.End, animationSpec = Motion.release()) + fadeOut()) {
+                    val current = selected
+                    var last by remember { mutableStateOf(current) }
+                    LaunchedEffect(current) { if (current != null) last = current }
+                    Row(Modifier.width(width).fillMaxHeight().statusBarsPadding()
+                        .padding(top = 12.dp, bottom = if (rail) 12.dp else 88.dp)) {
+                        Spacer(Modifier.width(1.dp).fillMaxHeight().background(scheme.onSurface.copy(alpha = .10f)))
+                        Box(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            (current ?: last)?.let { item ->
+                                key(item.entry.id) { LessonDetails(item) { selected = null } }
+                            }
+                        }
+                    }
+                }
+            }
+            if (pane != null) {
+                Spacer(Modifier.statusBarsPadding().navigationBarsPadding().padding(vertical = 22.dp)
+                    .width(1.dp).fillMaxHeight().background(scheme.onSurface.copy(alpha = .09f)))
+                Box(Modifier.weight(if (section == Section.Profile) 1.65f else 1.2f).fillMaxHeight()) {
+                    pane()
+                }
+            }
+            }
         }
-        AnimatedVisibility(captureBackdrop && favoriteAction == null, modifier = Modifier.align(Alignment.BottomCenter),
+        AnimatedVisibility(captureBackdrop && favoriteAction == null,
+            modifier = Modifier.align(if (rail) Alignment.CenterStart else Alignment.BottomCenter),
             enter = fadeIn(Motion.settle()), exit = fadeOut(Motion.release())) {
-            Box(
-                Modifier.padding(
-                    bottom = maxOf(
-                        24.dp,
-                        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
-                    ),
-                ),
-            ) {
+            Box(if (rail) Modifier.padding(start = 16.dp) else Modifier.padding(
+                bottom = maxOf(24.dp, WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
+            )) {
                 CampusDock(layer, pager, !loading)
             }
         }
@@ -562,7 +659,7 @@ private fun CampusContent(
             }
         }
     }
-    selected?.let { item ->
+    if (!layout.tablet) selected?.let { item ->
         LessonSheet(item, dismissing, close = { dismissing = true }) {
             selected = null
             dismissing = false
@@ -571,7 +668,7 @@ private fun CampusContent(
 }
 
 @Composable
-private fun Placeholder(section: Section, compact: Boolean) {
+private fun Placeholder(section: Section, compact: Boolean, importCourses: () -> Unit, importExams: () -> Unit) {
     val colors = MiuixTheme.colorScheme
     Column(
         Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).navigationBarsPadding()
@@ -605,7 +702,13 @@ private fun Placeholder(section: Section, compact: Boolean) {
                 fontWeight = FontWeight.Medium,
                 color = colors.onSurface,
             )
-            if (section.hint.isNotBlank()) {
+            if (windowLayout.tablet) {
+                Spacer(Modifier.height(18.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    HyperChip("导入课程", action = ChipAction.Primary, click = importCourses)
+                    HyperChip("导入考试", click = importExams)
+                }
+            } else if (section.hint.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
                     section.hint,

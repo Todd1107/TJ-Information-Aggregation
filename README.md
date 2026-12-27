@@ -6,9 +6,13 @@
 
 聚·济是一款面向同济大学学生的 Android 应用。上课前查教室，课后看还有哪些作业要交，选课时翻出教务公告，都可以从这里开始。
 
-[下载 alpha-0.4.4 安装包](https://github.com/Todd1107/TJ-Information-Aggregation/releases/download/alpha-0.4.4/JuJi-alpha-0.4.4.apk) · 支持 Android 10 及以上版本。
+[下载 alpha-0.4.5 安装包](https://github.com/Todd1107/TJ-Information-Aggregation/releases/download/alpha-0.4.5/JuJi-alpha-0.4.5.apk) · 支持 Android 10 及以上版本。
 
 首次从本地调试版切换到公开版时，签名不同，需要先卸载调试版。卸载会清除本机课表、通知缓存、个人标记和登录状态。
+
+## 在平板上使用
+
+横屏宽窗口下，点按或拖动左侧导航即可上下切换页面。点开课程，右侧窄栏会显示详情，左侧仍能查看整周课表。直接点另一节课就能对照时间和教室，点 × 收起详情。通知列表和正文也能并排阅读，上滑时仍可切换消息源。
 
 ## 上课和考试
 

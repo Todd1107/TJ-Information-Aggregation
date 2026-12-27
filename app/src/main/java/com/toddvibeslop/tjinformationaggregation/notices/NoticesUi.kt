@@ -90,6 +90,7 @@ internal fun formatNoticeTime(epochMs: Long): String =
 
 @Composable
 internal fun NoticesPage(
+    onFilterChange: () -> Unit,
     compact: Boolean,
     state: NoticesUiState,
     deviceNotices: List<NoticeEntity>,
@@ -131,7 +132,7 @@ internal fun NoticesPage(
     val unreadNoticeCount = remember(state.notices) { state.notices.count { !it.isRead } }
     val cutoff = System.currentTimeMillis() - 30L * 86400000L
     val (history, recent) = visible.partition {
-        !manager.savedOnly && (it.isRead || it.postedAtEpochMs < cutoff) &&
+        actions.reading != it.identity && !manager.savedOnly && (it.isRead || it.postedAtEpochMs < cutoff) &&
             actions.flag(it)?.pinnedAt == null && it.courseId != "pinned"
     }
     val historyKey = "history:" + selectedSource
@@ -159,8 +160,8 @@ internal fun NoticesPage(
         snapshotFlow { scroll.value }.collect { positions[selectedSource] = it }
     }
     CompositionLocalProvider(LocalSelection provides manager) {
-    ScrollableScreen("通知", compact, bottom = 112.dp, scroll = scroll) {
-        val sources = PushSource.entries
+    val sources = PushSource.entries
+    ScrollableScreen("通知", compact, bottom = 112.dp, scroll = scroll, sticky = {
         val options = listOf(null) + sources.map { it.packageName } + ONE_SOURCE_ID
         val position by animateFloatAsState(
             options.indexOfFirst { it == selectedSource }.coerceAtLeast(0).toFloat(),
@@ -188,7 +189,7 @@ internal fun NoticesPage(
                     val name = if (source == ONE_SOURCE_ID) "教务公告" else sources.firstOrNull { it.packageName == source }?.label ?: "Canvas"
                     Box(Modifier.weight(1f).fillMaxHeight()
                         .semantics { role = Role.Tab; selected = active }
-                        .press { selectedSource = source }, contentAlignment = Alignment.Center) {
+                        .press { if (selectedSource != source) onFilterChange(); selectedSource = source }, contentAlignment = Alignment.Center) {
                         Text(if (unread > 0 && source != ONE_SOURCE_ID) "$name ·" else name, style = fonts.footnote1,
                             color = shade, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                             maxLines = 1)
@@ -197,6 +198,7 @@ internal fun NoticesPage(
             }
         }
         }
+    }) {
         if (selectedSource == ONE_SOURCE_ID) {
             val last = actions.oneStatus.last
             OneRefresh(actions, showCard = true)
@@ -260,12 +262,12 @@ internal fun NoticesPage(
                 HyperChip(
                     label = if (pendingCount > 0) "作业 $pendingCount" else "作业",
                     action = if (showAssignments) ChipAction.Primary else ChipAction.Neutral,
-                    click = { showAssignments = true },
+                    click = { if (!showAssignments) onFilterChange(); showAssignments = true },
                 )
                 HyperChip(
                     label = if (unreadNoticeCount > 0) "公告 $unreadNoticeCount" else "公告",
                     action = if (!showAssignments) ChipAction.Primary else ChipAction.Neutral,
-                    click = { showAssignments = false },
+                    click = { if (showAssignments) onFilterChange(); showAssignments = false },
                 )
             }
             if (showAssignments) {
@@ -366,7 +368,7 @@ private fun NoticeRow(notice: NoticeEntity, onClick: () -> Unit, embedded: Boole
     val manager = LocalSelection.current
     val actions = LocalNoticeActions.current
     val flag = actions.flag(notice)
-    val selected = notice.identity in manager.selected
+    val selected = notice.identity in manager.selected || actions.reading == notice.identity
     val description = buildString {
         if (!notice.isRead) append("未读，")
         append(notice.title)
@@ -495,7 +497,7 @@ private fun AnnouncementList(
 ) {
     val actions = LocalNoticeActions.current
     val (unread, read) = notices.partition {
-        actions.flag(it)?.pinnedAt != null || (!it.isRead && it.postedAtEpochMs >= System.currentTimeMillis() - 30L * 86400000L)
+        actions.reading == it.identity || actions.flag(it)?.pinnedAt != null || (!it.isRead && it.postedAtEpochMs >= System.currentTimeMillis() - 30L * 86400000L)
     }
     val byCourse = remember(unread) {
         unread.groupBy { it.courseId }.toList().sortedWith(
@@ -534,7 +536,7 @@ private fun AnnouncementList(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text("${courseNotices.size} 未读", color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
+                Text("${courseNotices.count { !it.isRead }} 未读", color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
                 val rotation by animateFloatAsState(
                     if (expanded) 90f else 0f,
                     animationSpec = tween(150),

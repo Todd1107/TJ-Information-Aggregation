@@ -151,7 +151,7 @@ internal fun SecondaryScreen(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(onBack = onClose)
-    val compact = compactTitle || with(LocalDensity.current) {
+    val compact = compactTitle || windowLayout.rail || with(LocalDensity.current) {
         LocalWindowInfo.current.containerSize.height.toDp() < 560.dp
     }
     ScrollableScreen(title, compact, horizontal, onClose = onClose, content = content)
@@ -162,16 +162,31 @@ internal fun ScrollableScreen(
     title: String, compact: Boolean, horizontal: Dp = 12.dp, bottom: Dp = 24.dp,
     onClose: (() -> Unit)? = null, scroll: androidx.compose.foundation.ScrollState = rememberScrollState(),
     onMore: ((Rect) -> Unit)? = null,
+    sticky: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val layer = rememberGraphicsLayer()
     val space = if (compact) 0.dp else 68.dp
-    Box(Modifier.fillMaxSize().background(scheme.background).statusBarsPadding()) {
+    val rail = windowLayout.rail
+    val maxContent = when {
+        onClose != null -> 760.dp
+        sticky != null -> 840.dp
+        else -> 1320.dp
+    }
+    Box(Modifier.fillMaxSize().background(scheme.background).statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.widthIn(max = maxContent).fillMaxSize()) {
         Column(Modifier.fillMaxSize().capture(layer) { scroll.value > 0 }
             .verticalScroll(scroll).navigationBarsPadding()
-            .padding(horizontal = horizontal).padding(top = 56.dp + space + 8.dp, bottom = bottom),
+            .padding(horizontal = horizontal).padding(top = 56.dp + space + if (sticky == null) 8.dp else 72.dp, bottom = if (rail) 26.dp else bottom),
             verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
         PageTitle(title, scroll, compact, onClose, layer)
+        if (sticky != null) {
+            Box(Modifier.fillMaxWidth().offset {
+                androidx.compose.ui.unit.IntOffset(0, 56.dp.roundToPx() + pinnedSourceOffset(space.roundToPx(), scroll.value))
+            }.background(scheme.background).padding(horizontal = horizontal, vertical = 6.dp)) {
+                sticky()
+            }
+        }
         if (onMore != null) {
             var anchor by remember { mutableStateOf(Rect.Zero) }
             Box(Modifier.align(Alignment.TopEnd).height(56.dp).padding(end = 12.dp),
@@ -181,6 +196,7 @@ internal fun ScrollableScreen(
                         icon = MiuixIcons.More) { onMore(anchor) }
                 }
             }
+        }
         }
     }
 }
@@ -238,7 +254,9 @@ internal fun ScheduleMenu(
     Box(Modifier.fillMaxSize().clickable(null, null, onClickLabel = "收起", onClick = {
         if (!closing) { chosen = null; dismiss() }
     }))
-    val inset = if (displayMenu) 56.dp else 12.dp
+    val inset = with(density) {
+        (LocalWindowInfo.current.containerSize.width - source.right).toDp().coerceAtLeast(12.dp)
+    }
     BoxWithConstraints(Modifier.fillMaxSize().navigationBarsPadding()
         .padding(top = top, start = 12.dp, end = inset)) {
         val width = minOf(maxWidth, 184.dp * scale)

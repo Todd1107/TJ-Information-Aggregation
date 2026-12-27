@@ -77,18 +77,43 @@ internal fun CampusDirectory(compact: Boolean, onOpen: (CampusLink) -> Unit, act
     }
     ScrollableScreen("其他", compact, bottom = 112.dp, onMore = onMore) {
         FavoriteEntries(favorites, ::open)
-        for ((category, links) in directory) {
-            SettingsSection(category) {
-                links.forEach { link ->
-                    ActionCard(link.title, link.detail, thumbnail = { CampusThumbnail(link) },
-                        onLongClick = { favorites.toggle(link) }) { open(link) }
+        val columns = when (windowLayout) {
+            WindowLayout.Expanded -> 3
+            WindowLayout.Medium -> 2
+            WindowLayout.Compact -> 1
+        }
+        val groups = directory.map { (category, links) ->
+            val group: @Composable () -> Unit = {
+                SettingsSection(category) {
+                    links.forEach { link ->
+                        ActionCard(link.title, link.detail, thumbnail = { CampusThumbnail(link) },
+                            onLongClick = { favorites.toggle(link) }) { open(link) }
+                    }
+                }
+            }
+            group
+        }
+        val apps: @Composable () -> Unit = {
+            SettingsSection("课程平台") {
+                PushSource.entries.forEach { source ->
+                    ActionCard(source.label, "打开课程应用", thumbnail = { AppThumbnail(source) }) {
+                        unavailable = if (openCourseApp(context, source.packageName)) null else "请先安装对应的课程应用"
+                    }
                 }
             }
         }
-        SettingsSection("课程平台") {
-            PushSource.entries.forEach { source ->
-                ActionCard(source.label, "打开课程应用", thumbnail = { AppThumbnail(source) }) {
-                    unavailable = if (openCourseApp(context, source.packageName)) null else "请先安装对应的课程应用"
+        if (columns == 1) {
+            groups.forEach { it() }
+            apps()
+        } else {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                val lanes = if (columns == 3) listOf(listOf(0, 4), listOf(1), listOf(3, 2))
+                    else listOf(listOf(0, 3), listOf(1, 2, 4))
+                val sections = groups + apps
+                lanes.forEach { lane ->
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        lane.forEach { sections[it]() }
+                    }
                 }
             }
         }
@@ -138,13 +163,26 @@ internal fun openCourseApp(context: Context, packageName: String): Boolean {
 }
 
 @Composable
-internal fun ProfilePage(compact: Boolean, onOpenSchool: () -> Unit, onManage: () -> Unit) {
+internal fun ProfilePage(compact: Boolean, onOpenSchool: () -> Unit, onManage: () -> Unit, inline: Boolean) {
     ScrollableScreen("我的", compact, bottom = 112.dp) {
-        SettingsSection("学校") {
-            ActionCard("学校信息管理", "教务登录、课表、考试与 Canvas", onClick = onOpenSchool)
+        val school: @Composable () -> Unit = {
+            SettingsSection("学校") {
+                ActionCard("学校信息管理", "教务登录、课表、考试与 Canvas", onClick = onOpenSchool)
+            }
         }
-        SettingsSection("通知") {
-            ActionCard("通知管理", "同步状态、监听与提醒", onClick = onManage)
+        val notices: @Composable () -> Unit = {
+            SettingsSection("通知") {
+                ActionCard("通知管理", "同步状态、监听与提醒", onClick = onManage)
+            }
+        }
+        if (windowLayout.tablet && !inline) {
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { school() }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) { notices() }
+            }
+        } else {
+            school()
+            notices()
         }
     }
 }

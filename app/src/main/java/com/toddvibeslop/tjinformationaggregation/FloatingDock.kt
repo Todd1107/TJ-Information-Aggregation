@@ -91,16 +91,22 @@ internal fun CampusDock(layer: GraphicsLayer, pager: PagerState, ready: Boolean)
     fun travel(): Float = draggedPosition ?: (pager.currentPage + pager.currentPageOffsetFraction)
     val pressure by animateFloatAsState(if (pressed) 1f else 0f,
         if (pressed) Motion.touch() else Motion.release())
-    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        val width = minOf(maxWidth * .87f, 328.dp)
-        Box(Modifier.width(width)) {
+    val layout = windowLayout
+    val vertical = layout.rail
+    val bounds = when (layout) {
+        WindowLayout.Expanded -> Modifier.width(68.dp).height(304.dp)
+        WindowLayout.Medium -> Modifier.width(408.dp)
+        WindowLayout.Compact -> Modifier.fillMaxWidth(.87f)
+    }
+    Box(bounds, contentAlignment = Alignment.Center) {
+        Box(if (layout == WindowLayout.Compact) Modifier.widthIn(max = 328.dp) else Modifier) {
             Box(Modifier.fillMaxWidth().floatingSurface().selectableGroup()
-                .pointerInput(Unit) {
+                .pointerInput(vertical) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         down.consume()
-                        val widthPx = size.width.toFloat()
-                        val heightPx = size.height.toFloat()
+                        val widthPx = (if (vertical) size.height else size.width).toFloat()
+                        val heightPx = (if (vertical) size.width else size.height).toFloat()
                         pressed = true
                         var dragging = false
                         var released = false
@@ -109,10 +115,12 @@ internal fun CampusDock(layer: GraphicsLayer, pager: PagerState, ready: Boolean)
                                 val event = awaitPointerEvent()
                                 val change = event.changes.singleOrNull() ?: break
                                 if (change.id != down.id || change.isConsumed) break
-                                val (x, y) = change.position
+                                val x = if (vertical) change.position.y else change.position.x
+                                val y = if (vertical) change.position.x else change.position.y
+                                val start = if (vertical) down.position.y else down.position.x
                                 change.consume()
                                 if (y !in -heightPx..heightPx * 2 || x !in -heightPx..widthPx + heightPx) break
-                                if (change.pressed && (dragging || abs(x - down.position.x) >= viewConfiguration.touchSlop)) {
+                                if (change.pressed && (dragging || abs(x - start) >= viewConfiguration.touchSlop)) {
                                     if (!dragging) {
                                         val previous = navigation
                                         navigation = null
@@ -133,26 +141,33 @@ internal fun CampusDock(layer: GraphicsLayer, pager: PagerState, ready: Boolean)
                         }
                     }
                 }) {
-                if (ready) Frost(layer, Modifier.matchParentSize())
+                if (vertical) Box(Modifier.matchParentSize().background(scheme.surfaceContainer))
+                else if (ready) Frost(layer, Modifier.matchParentSize())
                 else Box(Modifier.matchParentSize().background(scheme.surfaceVariant.copy(alpha = .70f)))
                 val shade = scheme.onSurface
                 // One shared highlight. It compresses under the finger and follows the pager on page swipes.
                 Box(Modifier.matchParentSize()) {
-                    Box(Modifier.fillMaxWidth(1f / Section.entries.size).fillMaxHeight().padding(3.dp)
+                    val part = 1f / Section.entries.size
+                    val pill = if (vertical) Modifier.fillMaxHeight(part).fillMaxWidth()
+                        else Modifier.fillMaxWidth(part).fillMaxHeight()
+                    Box(pill.padding(3.dp)
                         .graphicsLayer {
                             val inset = 3.dp.toPx()
                             val p = pressure.coerceIn(0f, 1f)
-                            val stretch = minOf(inset, size.width * .045f) * p
+                            val length = if (vertical) size.height else size.width
+                            val stretch = minOf(inset, length * .045f) * p
                             val x = travel()
-                            translationX = x * (size.width + inset * 2) + (1 - 2 * x / Section.entries.lastIndex) * stretch
-                            scaleX = 1f + 2 * stretch / size.width.coerceAtLeast(1f)
-                            scaleY = 1f - .065f * p
+                            val offset = x * (length + inset * 2) + (1 - 2 * x / Section.entries.lastIndex) * stretch
+                            val elongation = 1f + 2 * stretch / length.coerceAtLeast(1f)
+                            translationX = if (vertical) 0f else offset
+                            translationY = if (vertical) offset else 0f
+                            scaleX = if (vertical) 1f - .065f * p else elongation
+                            scaleY = if (vertical) elongation else 1f - .065f * p
                             alpha = (if (dark) .15f else .065f) + .09f * p
                         }.background(shade, CircleShape))
                 }
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).heightIn(min = 52.dp)) {
-                    Section.entries.forEachIndexed { i, section ->
-                        Column(Modifier.weight(1f).fillMaxHeight()
+                val item: @Composable (Int, Section, Modifier) -> Unit = { i, section, cell ->
+                        Column(cell
                             .semantics(mergeDescendants = true) {
                                 role = Role.Tab
                                 selected = pager.currentPage == i
@@ -168,6 +183,19 @@ internal fun CampusDock(layer: GraphicsLayer, pager: PagerState, ready: Boolean)
                             Text(section.title, style = fonts.footnote2, color = shade, fontWeight = FontWeight.Medium,
                                 maxLines = 1, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
                                     minFontSize = fonts.footnote2.fontSize * .8f, maxFontSize = fonts.footnote2.fontSize))
+                        }
+                }
+                if (vertical) {
+                    Column(Modifier.fillMaxSize()) {
+                        Section.entries.forEachIndexed { i, section ->
+                            item(i, section, Modifier.weight(1f).fillMaxWidth())
+                        }
+                    }
+                } else {
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+                        .heightIn(min = if (layout.tablet) 60.dp else 52.dp)) {
+                        Section.entries.forEachIndexed { i, section ->
+                            item(i, section, Modifier.weight(1f).fillMaxHeight())
                         }
                     }
                 }
