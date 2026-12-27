@@ -16,6 +16,7 @@ import java.time.format.DateTimeFormatter
 
 open class AgendaWidget : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == PINNED) confirmedPin = intent.getStringExtra("token")
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try { AgendaReceiver.refresh(context) } finally { pending.finish() }
@@ -35,12 +36,43 @@ internal fun widgetIds(context: Context, manager: AppWidgetManager) = buildMap {
     }
 }
 
+internal fun widgetSlots(heightDp: Int, overview: Boolean, fontScale: Float): Int {
+    val scale = fontScale.coerceAtLeast(1f)
+    val area = (heightDp - if (overview) 32 else 20) / (if (overview) 2 else 1)
+    return ((area - 22 * scale) / (12 + 33 * scale)).toInt().coerceIn(1, 9)
+}
+
+internal fun widgetCourses(items: List<AgendaItem>, today: LocalDate, now: Long): List<AgendaItem> {
+    val first = items.firstOrNull { it.date >= today && it.end > now } ?: return emptyList()
+    return items.filter { it.date == first.date && it.end > now }
+}
+
+private fun LocalDate.widgetDate() = "$monthValue/$dayOfMonth  周${"一二三四五六日"[dayOfWeek.value - 1]}"
+
+internal fun widgetAccent(seed: String, dark: Boolean): Int {
+    // Match the schedule hues, with a stronger tint for the four-dp stripe.
+    val color = when (paletteFor(seed).first) {
+        0xFFCCDEFFL -> 0xFF4786FA
+        0xFFFFD7C0L -> 0xFFFF853E
+        0xFFBAEDDFL -> 0xFF14B69A
+        0xFFDECEFFL -> 0xFF9665ED
+        0xFFE0EEAEL -> 0xFF81BA37
+        0xFFFFCCDDL -> 0xFFEE6094
+        0xFFFFE49CL -> 0xFFF6AB24
+        0xFFFECACAL -> 0xFFFA6157
+        else -> 0xFF24AFDA
+    }
+    if (!dark) return color.toInt()
+    return (0xFF404040 + ((color and 0x00FCFCFC) shr 2) * 3).toInt()
+}
+
 internal suspend fun renderWidgets(context: Context, widgets: Map<Int, Int>, items: List<AgendaItem>, now: Long, today: LocalDate,
                                    preview: ((Int, RemoteViews) -> Unit)? = null) {
     val manager = AppWidgetManager.getInstance(context)
     val app = context.packageName
     val next = items.firstOrNull { it.start > now }
-    val daily = items.filter { it.date == today }
+    val daily = widgetCourses(items, today, now)
+    val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     val tasks = if (R.layout.widget_overview !in widgets.values) emptyList() else runCatching {
         CanvasCredentialStore(context).load()?.accountKey?.let { account ->
             NoticesDatabase.get(context).noticeDao().listAssignments(CANVAS_SOURCE_ID, account)
@@ -55,60 +87,87 @@ internal suspend fun renderWidgets(context: Context, widgets: Map<Int, Int>, ite
     for ((id, layout) in widgets) {
         val options = if (preview == null) manager.getAppWidgetOptions(id) else android.os.Bundle.EMPTY
         val landscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-        val height = if (preview != null) (if (layout == R.layout.widget_overview) 310 else 145) else options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 140)
+        val height = if (preview != null) when (layout) {
+            R.layout.widget_overview -> 310
+            R.layout.widget_next -> 154
+            else -> 145
+        } else options.getInt(if (landscape) AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT else AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 140)
+        val width = if (preview != null) 154 else options.getInt(
+            if (landscape) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, height)
         val overview = layout == R.layout.widget_overview
-        val count = (((height - (if (overview) 38 else 30)) / (if (overview) 2 else 1) - 21) /
-            (27 * context.resources.configuration.fontScale.coerceAtLeast(1f))).toInt().coerceIn(1, 9)
+        val scale = context.resources.configuration.fontScale
+        val count = widgetSlots(height, overview, scale)
         val view = RemoteViews(app, layout)
         view.setOnClickPendingIntent(R.id.widget_root, scheduleIntent(context))
         view.removeAllViews(R.id.widget_classes)
-        fun line(time: String, title: String, room: String, task: Boolean = false, urgent: Boolean = false) {
+        fun line(time: String, end: String, title: String, detail: String, accent: Int, task: Boolean = false) {
             val row = RemoteViews(app, R.layout.widget_line)
+            row.setInt(R.id.widget_rail, "setColorFilter", accent)
+            row.setInt(R.id.widget_tint, "setColorFilter", accent)
             row.setTextViewText(R.id.clock, time)
+            row.setTextViewText(R.id.end_clock, end)
             row.setTextViewText(R.id.subject, title)
-            row.setTextViewText(R.id.room, room)
-            if (time.isEmpty()) row.setViewVisibility(R.id.clock, View.GONE)
-            if (urgent) row.setTextColor(R.id.clock, 0xFFE05432.toInt())
+            row.setTextViewText(R.id.room, detail)
+            if (time.isEmpty()) row.setViewVisibility(R.id.widget_clock, View.GONE)
+            if (end.isEmpty()) row.setViewVisibility(R.id.end_clock, View.GONE)
+            if (detail.isEmpty()) row.setViewVisibility(R.id.room, View.GONE)
             view.addView(if (task) R.id.widget_tasks else R.id.widget_classes, row)
         }
-        val heading = if (layout == R.layout.widget_next) {
+        val blue = context.getColor(R.color.widget_blue)
+        if (layout == R.layout.widget_next) {
             val card = RemoteViews(app, R.layout.widget_feature)
-            card.setTextViewText(R.id.subject, next?.entry?.title ?: "暂无课程")
-            card.setTextViewText(R.id.room, next?.let { listOf(it.entry.time.take(5), it.entry.room).joinToString("  ") } ?: "打开日程")
-            if (next != null && next.start-now < 86400000L) {
+            val entry = next?.entry
+            val compact = minOf(height, width) < 122 * scale
+            view.setTextViewText(R.id.widget_heading, if (entry?.personal == true) "下一项" else "下一节")
+            view.setTextViewText(R.id.widget_date, (next?.date ?: today).widgetDate())
+            card.setInt(R.id.widget_rail, "setColorFilter", entry?.let { widgetAccent(it.colorSeed, dark) } ?: blue)
+            card.setTextViewText(R.id.subject, entry?.title ?: "暂无课程")
+            card.setTextViewText(R.id.room, entry?.room ?: "打开日程")
+            if (entry?.room?.isBlank() == true) card.setViewVisibility(R.id.room, View.GONE)
+            card.setTextViewText(R.id.clock, entry?.time.orEmpty())
+            if (entry == null) card.setViewVisibility(R.id.clock, View.GONE)
+            if (!compact && next != null && next.start - now < 86400000L) {
+                card.setViewVisibility(R.id.remaining, View.VISIBLE)
                 card.setChronometerCountDown(R.id.remaining, true)
-                card.setChronometer(R.id.remaining, SystemClock.elapsedRealtime() + next.start-System.currentTimeMillis(), "%s", true)
+                card.setChronometer(R.id.remaining, SystemClock.elapsedRealtime() + next.start - System.currentTimeMillis(), "%s", true)
             } else card.setViewVisibility(R.id.remaining, View.GONE)
             view.addView(R.id.widget_classes, card)
-            if (next == null || next.date == today) "下一节课" else "下一节 · ${next.date.monthValue}/${next.date.dayOfMonth}"
         } else {
-            val visible = daily.filter { it.end > now }
-            if (visible.isEmpty()) {
-                line("", if (daily.isEmpty()) "今天没有课程" else "今日课程已结束", "")
-                if (next != null && count >= 2) {
-                    val day = if (next.date == today.plusDays(1)) "明天" else "${next.date.monthValue}/${next.date.dayOfMonth}"
-                    line("$day ${next.entry.time.take(5)}", next.entry.title, next.entry.room)
-                }
+            val day = daily.firstOrNull()?.date ?: today
+            val prefix = when (day) {
+                today -> "今日"
+                today.plusDays(1) -> "明日"
+                else -> "下次"
             }
-            visible.take(count).forEach {
-                line(if (it.start <= now) "进行中" else it.entry.time.take(5), it.entry.title, it.entry.room)
+            val heading = if (daily.any { it.entry.personal }) "安排" else "课程"
+            val total = if (daily.size > count) "  ·  共 ${daily.size} 项" else ""
+            view.setTextViewText(R.id.widget_heading, prefix + heading + total)
+            view.setTextViewText(R.id.widget_date, day.widgetDate())
+            if (daily.isEmpty()) line("", "", "今天没有剩余安排", "打开日程查看其他日期", blue)
+            daily.take(count).forEach { item ->
+                val entry = item.entry
+                val detail = if (item.start <= now) listOf("进行中", entry.room).filter { it.isNotBlank() }.joinToString(" · ")
+                    else entry.room
+                line(entry.time.substringBefore(" – "), entry.time.substringAfter(" – "), entry.title, detail,
+                    widgetAccent(entry.colorSeed, dark))
             }
-            val countLabel = if (visible.isEmpty()) "" else "    还有 ${visible.size} 节"
-            "今日课程  ·  ${today.monthValue} 月 ${today.dayOfMonth} 日$countLabel"
         }
-        view.setTextViewText(R.id.widget_heading, heading)
         if (overview) {
             view.removeAllViews(R.id.widget_tasks)
             view.setTextViewText(R.id.widget_tasks_title, "待交作业  ·  ${tasks.size}")
             view.setOnClickPendingIntent(R.id.widget_tasks_title, openTasks)
             view.setOnClickPendingIntent(R.id.widget_tasks, openTasks)
-            if (tasks.isEmpty()) line("", "暂无待交作业", "", task = true)
+            if (tasks.isEmpty()) line("", "", "暂无待交作业", "", blue, task = true)
             tasks.take(count).forEach { task ->
                 val due = task.dueAtEpochMs
                 val date = due?.let { Instant.ofEpochMilli(it).atZone(campusZone) }
-                val clock = if (task.submissionTypes == "date_only") "" else date?.format(DateTimeFormatter.ofPattern("HH:mm")).orEmpty()
-                line(date?.format(DateTimeFormatter.ofPattern("M/d")) ?: "待定", task.title, clock,
-                    task = true, urgent = due != null && due-now <= 86400000L)
+                val precise = task.submissionTypes != "date_only"
+                val clock = if (precise) date?.format(DateTimeFormatter.ofPattern("HH:mm")).orEmpty() else ""
+                val urgent = precise && due != null && due - now <= 86400000L
+                val accent = if (urgent) 0xFFF26852.toInt() else widgetAccent(task.courseId, dark)
+                val detail = if (urgent) "即将截止 · ${task.courseName}" else task.courseName
+                line(date?.format(DateTimeFormatter.ofPattern("M/d")) ?: "待定", clock,
+                    task.title, detail, accent, task = true)
             }
         }
         if (preview != null) preview(layout, view) else manager.updateAppWidget(id, view)

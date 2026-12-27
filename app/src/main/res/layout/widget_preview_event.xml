@@ -1,0 +1,10 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
+    android:gravity="center_vertical" android:paddingHorizontal="8dp" android:paddingVertical="6dp">
+    <ImageView android:layout_width="4dp" android:layout_height="28dp" android:src="@drawable/widget_rail"
+        android:tint="#19B598" android:scaleType="fitXY" android:importantForAccessibility="no" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="个人日程"
+        android:layout_marginStart="10dp" android:textColor="@color/widget_ink" android:textSize="14sp" android:textStyle="bold" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="时间与地点"
+        android:layout_marginStart="12dp" android:textColor="@color/widget_muted" android:textSize="12sp" />
+</LinearLayout>

@@ -69,7 +69,7 @@ private val fallbackPalette = listOf(
     0xFFBDE9FAL to 0xFF15536DL,
 )
 
-private fun paletteFor(seed: String): Pair<Long, Long> = when (seed) {
+internal fun paletteFor(seed: String): Pair<Long, Long> = when (seed) {
     "Math" -> 0xFFCCDEFFL to 0xFF203F76L
     "English" -> 0xFFFFD7C0L to 0xFF773915L
     "Physics" -> 0xFFBAEDDFL to 0xFF115744L

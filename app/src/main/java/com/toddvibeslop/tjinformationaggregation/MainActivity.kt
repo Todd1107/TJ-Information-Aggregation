@@ -211,6 +211,8 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
             rulePrefs.registerOnSharedPreferenceChangeListener(listener)
             onDispose { rulePrefs.unregisterOnSharedPreferenceChangeListener(listener) }
         }
+        var onboarding by rememberSaveable { mutableStateOf(showPermissionGuide(context)) }
+        var permissionOpen by rememberSaveable { mutableStateOf(onboarding) }
         var widgetOpen by rememberSaveable { mutableStateOf(false) }
         var updateOpen by rememberSaveable { mutableStateOf(false) }
         var profileRoute by rememberSaveable { mutableStateOf<ProfileRoute?>(null) }
@@ -294,6 +296,8 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
             if (destination?.action in listOf("juji.schedule", "juji.tasks")) {
                 searchOpen = false
                 termsOpen = false
+                permissionOpen = false
+                onboarding = false
                 widgetOpen = false
                 updateOpen = false
                 settingsOpen = false
@@ -304,7 +308,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         }
         val split = windowLayout.rail
         val captureBackdrop = !((!split && (manageOpen || schoolOpen || selectedNoticeId != null || selectedAssignmentId != null)) ||
-            editing != null || searchOpen || termsOpen || widgetOpen || updateOpen || canvasSettingsOpen || settingsOpen || site != null || webTask != null ||
+            editing != null || searchOpen || termsOpen || permissionOpen || widgetOpen || updateOpen || canvasSettingsOpen || settingsOpen || site != null || webTask != null ||
             importState !is ImportState.Idle)
         val oneStatus = remember { OneStatus().apply { last = oneSettings.getLong("last", 0L); status = oneSettings.getString("health", "").orEmpty() } }
         val actions = NoticeActions(schoolNotices.orEmpty(), flags, channel, words, captureBackdrop, oneStatus,
@@ -393,6 +397,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                 onHandled = consume,
                 onSearch = { selectedAssignmentId = null; selectedNoticeId = null; searchOpen = true },
                 onWidgets = { widgetOpen = true },
+                onPermissions = { permissionOpen = true },
                 onUpdate = { updateOpen = true },
                 onOpenSettings = { settingsOpen = true },
                 noticesState = noticesState,
@@ -445,6 +450,12 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                         true
                     } else false
                 }, close = { termsOpen = false })
+            }
+            SecondaryPage(visible = permissionOpen) {
+                PermissionPage(onboarding) {
+                    permissionOpen = false
+                    onboarding = false
+                }
             }
             SecondaryPage(visible = widgetOpen) { WidgetPage(plan) { widgetOpen = false } }
             SecondaryPage(visible = updateOpen) { UpdatePage { updateOpen = false } }
@@ -572,6 +583,7 @@ private fun CampusContent(
     onHandled: () -> Unit,
     onSearch: () -> Unit,
     onWidgets: () -> Unit,
+    onPermissions: () -> Unit,
     onUpdate: () -> Unit,
     onOpenSettings: () -> Unit,
     noticesState: NoticesUiState,
@@ -679,7 +691,7 @@ private fun CampusContent(
                             menu = HeaderMenu.Directory
                         }
                     }
-                    Section.Profile -> ProfilePage(compact, onWidgets, onUpdate, onOpenSchool = onOpenSchool, onManage = onManage, inline = pane != null)
+                    Section.Profile -> ProfilePage(compact, onWidgets, onPermissions, onUpdate, onOpenSchool = onOpenSchool, onManage = onManage, inline = pane != null)
                 }
                 if (section == Section.Schedule) CampusHeader(
                     section, compact, weeks, menu != null,
