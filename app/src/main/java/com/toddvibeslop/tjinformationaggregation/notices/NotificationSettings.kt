@@ -33,6 +33,12 @@ internal fun NotificationSettings(
         if (allowed != granted) scope.launch { Reminders.refresh(context, suppressPast = granted) }
         allowed = granted
     }
+    var switches by remember { mutableStateOf(pushSettings(context).all) }
+    DisposableEffect(context) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, _ -> switches = prefs.all }
+        pushSettings(context).registerOnSharedPreferenceChangeListener(listener)
+        onDispose { pushSettings(context).unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     val lessons = remember { coursePrefs(context) }
     var courseOn by remember { mutableStateOf(lessons.getBoolean("enabled", false)) }
     var minutes by remember { mutableIntStateOf(lessons.getInt("lead", 15)) }
@@ -43,20 +49,33 @@ internal fun NotificationSettings(
         AgendaReceiver.enqueue(context)
     }
     SecondaryScreen("通知管理", onClose) {
-        SettingsSection("同步状态") {
-            val sync = state.syncState
-            val last = sync?.lastSuccessAtEpochMs?.let { "上次更新 " + formatNoticeTime(it) } ?: "尚未同步"
-            ActionCard("Canvas", listOfNotNull(last, sync?.lastErrorMessage).joinToString("\n"), "设置", onClick = onCanvas)
+        var access by remember { mutableStateOf(hasNotificationAccess(context)) }
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { access = hasNotificationAccess(context) }
+        SettingsSection("同步健康检查") {
+            ActionCard("Canvas", canvasHealth(state), "设置", onClick = onCanvas)
             val one = actions.oneStatus
-            ActionCard("教务公告", one.status.ifEmpty {
-                if (one.last > 0) "打开应用时更新 · " + formatNoticeTime(one.last) else "尚未连接"
-            }, "打开") { actions.onSchool(null) }
+            val last = if (one.last > 0) "上次更新 " + formatNoticeTime(one.last) else "暂无成功记录"
+            val status = when {
+                one.refresh -> "正在刷新"
+                one.status.isNotBlank() -> one.status.replace("，点此重试", "")
+                !onePrefs(context).contains("account") -> "尚未连接"
+                one.last == 0L -> "尚未验证登录"
+                else -> "上次校验已登录 · 进入应用时更新"
+            }
+            ActionCard("教务公告", "$status\n$last", "打开") { one.checkedLogin = false; actions.onSchool(null) }
             for (source in PushSource.entries) {
                 val received = device.firstOrNull { it.courseId == source.packageName }?.postedAtEpochMs
-                val description = received?.let { "最近收到 " + formatNoticeTime(it) } ?: "暂无消息"
-                ActionCard(source.label, description, "打开") { openCourseApp(context, source.packageName) }
+                val health = when {
+                    switches[source.packageName] != true -> "监听已关闭"
+                    !access -> "缺少通知访问权限"
+                    !connected -> "等待系统连接监听服务"
+                    else -> "监听已连接 · 登录由原应用管理"
+                }
+                val recent = received?.let { "最近收到 " + formatNoticeTime(it) } ?: "暂无推送记录"
+                ActionCard(source.label, "$health\n$recent", "打开") { openCourseApp(context, source.packageName) }
             }
         }
+        RuleSettings()
         SettingsSection("课程与日程") {
             SuperSwitch(courseOn, { active ->
                 courseOn = active

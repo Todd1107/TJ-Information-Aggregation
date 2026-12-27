@@ -118,3 +118,11 @@ DEMO01,示例数学,教师甲,3,5,6,2-6双,教室B
 - [原生应用 OAuth 规范](https://www.rfc-editor.org/rfc/rfc8252) 和 [AppAuth Android](https://github.com/openid/AppAuth-Android)
 - [浏览器 Custom Tabs 会话](https://developer.chrome.com/docs/android/custom-tabs) 和 [系统文件选择器](https://developer.android.com/training/data-storage/shared/documents)
 - [Android Keystore](https://developer.android.com/privacy-and-security/keystore)、[备份规则](https://developer.android.com/identity/data/autobackup) 和 [WebView 原生桥风险](https://developer.android.com/privacy-and-security/risks/insecure-webview-native-bridges)
+
+## alpha-0.6.0 手动切换学期
+
+日程 → 更多 → 课程设置 → 学期与归档 → 新建学期。支持手动填写，Android 15 及以上可用系统 PdfRenderer 从不超过 10 MB 的 PDF 前三页逐页提取文字。仅处理可辨认的单学期校历，不按文件指纹匹配，不内置原版文件或 OCR 模型。临时文件在读取后删除。学期标识、第一周周一及教学周、考试周先回填后确认。忽略备注中的下学期开学日期，周数有冲突时需要人工核对。
+
+课程和考试网页仍需用户选择对应学期。应用校验当前学期名称、节次、周次和日期。切换前先保存本地通知及作业副本，失败时不切换。课表、考试快照按账户与学期查询，手动安排与节假日调课按同一维度读取。保留原学期的存储键。小组件和上课提醒随选中的学期刷新。
+
+学期从第一周周一起，包含最后一周的周日。通知按发布日期，作业按截止日期，无截止日期时按首次同步日期选入归档。重复归档按来源、账户、远端编号和记录类型合并，保留此前归档但已离开在线列表的记录。分段读写同一事务中的归档，避免长正文超出单行读取限制。归档只在本机保留，卸载或清除应用数据会丢失。

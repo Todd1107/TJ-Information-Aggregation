@@ -75,8 +75,9 @@ class AgendaReceiver : BroadcastReceiver() {
             val school = RoomSchoolRepository(context)
             val owner = school.accountKey.value
             val today = LocalDate.now(campusZone)
-            val base = school.currentTimetable()?.let { realScheduleDisplay(it, today) } ?: calendarScheduleDisplay(today)
-            val items = base.adjusted(planStore(context, owner).changes()).timeline()
+            val term = school.activeTerm.value
+            val base = school.currentTimetable()?.let { realScheduleDisplay(it, today) } ?: calendarScheduleDisplay(today, active = term)
+            val items = base.adjusted(planStore(context, owner, term.id).changes()).timeline()
             val now = System.currentTimeMillis()
             var next = Long.MAX_VALUE
             if (enabled) {

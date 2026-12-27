@@ -8,6 +8,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Check
 import top.yukonga.miuix.kmp.icon.extended.Close
@@ -53,7 +55,7 @@ internal fun CampusHeader(
     section: Section, compact: Boolean, weeks: PagerState, menu: Boolean,
     homeWeek: Int, badge: String, examWeeks: IntRange, showWeek: Boolean,
     courseView: CourseView, onCloseOverview: () -> Unit,
-    open: (HeaderMenu, Rect) -> Unit
+    add: () -> Unit, open: (HeaderMenu, Rect) -> Unit
 ) {
     var displayRect by remember { mutableStateOf(Rect.Zero) }
     var moreRect by remember { mutableStateOf(Rect.Zero) }
@@ -67,7 +69,7 @@ internal fun CampusHeader(
                 Modifier.height(56.dp).wrapContentHeight().padding(start = 16.dp),
                 style = fonts.title3, color = scheme.onSurface, fontWeight = FontWeight.Medium)
             showWeek -> WeekTitle(weeks, homeWeek, if (weeks.currentPage + 1 in examWeeks) "考试周" else badge,
-                Modifier.fillMaxWidth().padding(end = 116.dp))
+                Modifier.fillMaxWidth().padding(end = 168.dp))
             else -> Text(section.title, Modifier.height(56.dp).wrapContentHeight().padding(start = 16.dp),
                 style = fonts.title3, color = scheme.onSurface, fontWeight = FontWeight.Medium)
         }
@@ -76,6 +78,7 @@ internal fun CampusHeader(
             verticalAlignment = Alignment.CenterVertically) {
             CompositionLocalProvider(LocalHeaderSurface provides { if (compact) 1f else 0f }) {
                 if (!menu) {
+                    HyperChip("添加日程", icon = Icons.Outlined.Add, click = add)
                     HyperChip(if (courseView == CourseView.Overview) "关闭总览" else "显示选项", Modifier.onGloballyPositioned { displayRect = it.boundsInRoot() }, icon = if (courseView == CourseView.Overview) MiuixIcons.Close else Icons.Outlined.Tune) {
                         if (courseView == CourseView.Overview) onCloseOverview() else open(HeaderMenu.Display, displayRect)
                     }
@@ -162,6 +165,7 @@ internal fun ScrollableScreen(
     title: String, compact: Boolean, horizontal: Dp = 12.dp, bottom: Dp = 24.dp,
     onClose: (() -> Unit)? = null, scroll: androidx.compose.foundation.ScrollState = rememberScrollState(),
     onMore: ((Rect) -> Unit)? = null,
+    onSearch: (() -> Unit)? = null,
     sticky: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -187,13 +191,14 @@ internal fun ScrollableScreen(
                 sticky()
             }
         }
-        if (onMore != null) {
+        if (onMore != null || onSearch != null) {
             var anchor by remember { mutableStateOf(Rect.Zero) }
             Box(Modifier.align(Alignment.TopEnd).height(56.dp).padding(end = 12.dp),
                 contentAlignment = Alignment.Center) {
                 CompositionLocalProvider(LocalHeaderSurface provides { if (compact) 1f else 0f }) {
-                    HyperChip("更多", Modifier.onGloballyPositioned { anchor = it.boundsInRoot() },
-                        icon = MiuixIcons.More) { onMore(anchor) }
+                    if (onSearch != null) HyperChip("搜索通知", icon = Icons.Outlined.Search, click = onSearch)
+                    else HyperChip("更多", Modifier.onGloballyPositioned { anchor = it.boundsInRoot() },
+                        icon = MiuixIcons.More) { onMore?.invoke(anchor) }
                 }
             }
         }

@@ -73,10 +73,37 @@ private fun DatePanel(item: Change, plan: ScheduleDisplay, source: Boolean, fini
         else -> "选择日期"
     }
     val initial = LocalDate.parse(if (source) item.date else item.target)
-    var selected by rememberSaveable { mutableStateOf(initial) }
-    var month by rememberSaveable { mutableStateOf(YearMonth.from(initial)) }
     val lower = if (holiday && !source) LocalDate.parse(item.date) else plan.firstMonday
     val upper = plan.firstMonday.plusWeeks(plan.totalWeeks.toLong()).minusDays(1)
+    CalendarPanel(label, initial, lower, upper, { "  ·  第 ${plan.week(it)} 周" }) { selected ->
+        if (selected == null) finish(null) else {
+            val day = selected.toString()
+            finish(if (source) item.copy(date = day, target = if (holiday && day > item.target) day else item.target)
+                else item.copy(target = day, date = if (item.kind == ChangeKind.Personal) day else item.date))
+        }
+    }
+}
+
+@Composable
+internal fun CalendarSheet(label: String, initial: LocalDate, lower: LocalDate, upper: LocalDate,
+                           mondayOnly: Boolean = false, done: (LocalDate?) -> Unit) {
+    var closing by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<LocalDate?>(null) }
+    WindowBottomSheet(show = !closing, backgroundColor = scheme.surface, cornerRadius = 32.dp,
+        insideMargin = DpSize(16.dp, 8.dp), onDismissRequest = { closing = true },
+        onDismissFinished = { done(result) }) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally) {
+            CalendarPanel(label, initial, lower, upper, { "" }, mondayOnly) { result = it; closing = true }
+        }
+    }
+}
+
+@Composable
+private fun CalendarPanel(label: String, initial: LocalDate, lower: LocalDate, upper: LocalDate,
+                          suffix: (LocalDate) -> String, mondayOnly: Boolean = false, finish: (LocalDate?) -> Unit) {
+    var selected by rememberSaveable { mutableStateOf(initial) }
+    var month by rememberSaveable { mutableStateOf(YearMonth.from(initial)) }
     val today = LocalDate.now(campusZone)
     val format = remember { DateTimeFormatter.ofPattern("M 月 d 日 E", Locale.CHINA) }
     Column(Modifier.widthIn(max = 460.dp).fillMaxWidth().verticalScroll(rememberScrollState()),
@@ -85,7 +112,7 @@ private fun DatePanel(item: Change, plan: ScheduleDisplay, source: Boolean, fini
             Text(label, Modifier.weight(1f), style = fonts.title2, color = scheme.onSurface)
             HyperChip("关闭", icon = MiuixIcons.Close) { finish(null) }
         }
-        Text("${selected.format(format)}  ·  第 ${plan.week(selected)} 周", color = scheme.onSurfaceVariantSummary, style = fonts.body2)
+        Text(selected.format(format) + suffix(selected), color = scheme.onSurfaceVariantSummary, style = fonts.body2)
         Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer, miuixShape(24.dp)).padding(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 HyperChip("上个月", icon = MiuixIcons.ChevronBackward, enabled = month > YearMonth.from(lower)) {
@@ -105,7 +132,7 @@ private fun DatePanel(item: Change, plan: ScheduleDisplay, source: Boolean, fini
                         repeat(7) { day ->
                             val number = week * 7 + day - first + 1
                             val date = if (number in 1..current.lengthOfMonth()) current.atDay(number) else null
-                            val enabled = date != null && date in lower..upper
+                            val enabled = date != null && date in lower..upper && (!mondayOnly || day == 0)
                             val active = date == selected
                             val fill by animateColorAsState(if (active) scheme.secondaryContainer else Color.Transparent, Motion.settle())
                             Box(Modifier.weight(1f).height(43.dp).then(if (enabled) Modifier.press {
@@ -129,9 +156,7 @@ private fun DatePanel(item: Change, plan: ScheduleDisplay, source: Boolean, fini
             }
         }
         HyperChip("确定", Modifier.fillMaxWidth(), ChipAction.Primary, enabled = selected in lower..upper) {
-            val day = selected.toString()
-            finish(if (source) item.copy(date = day, target = if (holiday && day > item.target) day else item.target)
-                else item.copy(target = day, date = if (item.kind == ChangeKind.Personal) day else item.date))
+            finish(selected)
         }
     }
 }

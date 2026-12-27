@@ -40,8 +40,8 @@ internal data class Change(
     val dates get() = if (date == target) date else "$date → $target"
 }
 
-internal fun planStore(context: Context, account: String) =
-    context.getSharedPreferences("plan_${TongjiSchoolConfig.TERM_ID}_$account", Context.MODE_PRIVATE)
+internal fun planStore(context: Context, account: String, termId: String) =
+    context.getSharedPreferences("plan_${termId}_$account", Context.MODE_PRIVATE)
 
 internal fun android.content.SharedPreferences.changes(): List<Change> =
     Json.decodeFromString(getString("changes", "[]") ?: "[]")

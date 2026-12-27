@@ -65,6 +65,15 @@ interface SchoolSnapshotDao {
         kind: String,
     ): Long
 
+    @Query("""SELECT payloadJson FROM school_snapshots
+           WHERE sourceId = :source AND accountKey = :account AND termId = :term AND kind = 'archive'
+           ORDER BY revision""")
+    suspend fun archiveParts(source: String, account: String, term: String): List<String>
+
+    @Query("""DELETE FROM school_snapshots
+           WHERE sourceId = :source AND accountKey = :account AND termId = :term AND kind = 'archive'""")
+    suspend fun clearArchive(source: String, account: String, term: String)
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(snapshot: SnapshotEntity)
 

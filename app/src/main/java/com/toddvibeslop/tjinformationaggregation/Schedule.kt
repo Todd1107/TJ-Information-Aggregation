@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -90,7 +91,7 @@ internal fun WeekTitle(weeks: PagerState, homeWeek: Int, badge: String, modifier
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("第 $week 周", color = scheme.onSurface, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+        Text("第 $week 周", color = scheme.onSurface, maxLines = 1, fontSize = if (LocalWindowInfo.current.containerSize.width / LocalDensity.current.density < 380) 21.sp else 25.sp, fontWeight = FontWeight.Bold)
         if (week == homeWeek && badge.isNotBlank()) {
             Text(badge, Modifier.weight(1f, fill = false), fontSize = 13.sp, color = scheme.onSurfaceVariantSummary,
                 maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -109,7 +110,7 @@ internal fun WeekTitle(weeks: PagerState, homeWeek: Int, badge: String, modifier
                 Text(
                     "回本周",
                     Modifier.background(scheme.surfaceContainer, CircleShape)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     fontSize = 13.sp,
                     color = scheme.onSurface,
                 )
@@ -124,10 +125,10 @@ internal fun Schedule(
     weeks: PagerState,
     today: LocalDate,
     courseView: CourseView,
+    selectedDay: Int, selectDay: (Int) -> Unit,
     activeLesson: String?,
     choose: (ScheduleOccurrence) -> Unit,
 ) {
-    var selectedDay by rememberSaveable { mutableIntStateOf(today.dayOfWeek.value) }
     val edit = LocalEdit.current
     val daily = courseView == CourseView.Day
     var agendaDate by remember { androidx.compose.runtime.mutableStateOf<LocalDate?>(null) }
@@ -179,7 +180,7 @@ internal fun Schedule(
                     val ink = if (active) Color.Black else scheme.onSurfaceVariantSummary
                     Column(
                         Modifier.weight(1f).padding(2.dp)
-                            .then(if (daily) Modifier.press { selectedDay = day + 1 }.semantics {
+                            .then(if (daily) Modifier.press { selectDay(day + 1) }.semantics {
                                 selected = active
                             } else if (hasEvents) Modifier.press { agendaDate = date } else Modifier)
                             .background(if (active) scheme.secondaryContainer else Color.Transparent, RoundedCornerShape(14.dp))

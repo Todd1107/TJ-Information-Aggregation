@@ -62,7 +62,11 @@ class SchoolViewModel(
     private val repository: SchoolRepository,
     private val parseDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
-    val planAccount = repository.accountKey
+    val activeTerm = repository.activeTerm
+    suspend fun selectTerm(term: com.toddvibeslop.tjinformationaggregation.school.model.Term): Boolean {
+        dismissResult()
+        return importState.value == ImportState.Idle && repository.selectTerm(term)
+    }
     val scheduleSnapshots: StateFlow<ScheduleSnapshots?> = combine(repository.timetable, repository.exams, ::ScheduleSnapshots)
         .flowOn(parseDispatcher)
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -110,7 +114,7 @@ class SchoolViewModel(
     fun provideExtraction(requestId: Long, kind: ImportKind, raw: String) {
         if (requestId != activeRequestId || kind != activeKind) return
         viewModelScope.launch {
-            val term = TongjiSchoolConfig.term(repository.accountKey.value)
+            val term = repository.activeTerm.value
             try {
                 when (kind) {
                     ImportKind.TIMETABLE -> {

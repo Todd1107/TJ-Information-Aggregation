@@ -43,6 +43,7 @@ private fun connectivity(manager: ConnectivityManager) = callbackFlow {
 
 internal class OneStatus {
     var retryOnReconnect = false
+    var checkedLogin = false
     var online = false
     var status by mutableStateOf("")
     var refresh by mutableStateOf(false)
@@ -56,6 +57,9 @@ internal fun OneRefresh(actions: NoticeActions, showCard: Boolean) {
     val lifecycle by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val state = actions.oneStatus
 
+    if (!showCard) LaunchedEffect(state.status, state.last) {
+        if (state.status.isNotEmpty() || !state.refresh) prefs.edit().putString("health", state.status).apply()
+    }
     val visible = lifecycle == Lifecycle.State.RESUMED && actions.visible
     if (!showCard) LaunchedEffect(visible) {
         if (!visible) {
@@ -76,7 +80,7 @@ internal fun OneRefresh(actions: NoticeActions, showCard: Boolean) {
                 }
             } else {
                 val retry = offline && state.retryOnReconnect
-                if ((due || retry) && actions.channel == null && state.status != "需要登录") {
+                if ((due || retry) && actions.channel == null && (!state.checkedLogin || state.status != "需要登录")) {
                     state.refresh = true
                 }
                 offline = false
@@ -95,7 +99,7 @@ internal fun OneRefresh(actions: NoticeActions, showCard: Boolean) {
             Text(if (state.status.isNotEmpty()) state.status else if (state.last == 0L) "未连接" else "打开应用时更新",
                 Modifier.weight(1f), style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
             if (state.status == "需要登录") HyperChip("登录") {
-                state.status = ""
+                state.checkedLogin = false
                 actions.onSchool(null)
             }
             Box(Modifier.size(44.dp).press(enabled = !state.refresh) {
@@ -149,6 +153,7 @@ internal fun OneRefresh(actions: NoticeActions, showCard: Boolean) {
         }
     }
     LaunchedEffect(web) {
+        state.checkedLogin = true
         state.retryOnReconnect = false
         state.status = ""
         web.loadUrl(ONE_URL)

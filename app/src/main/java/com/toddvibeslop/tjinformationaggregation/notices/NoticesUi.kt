@@ -90,6 +90,7 @@ internal fun formatNoticeTime(epochMs: Long): String =
 
 @Composable
 internal fun NoticesPage(
+    onSearch: () -> Unit,
     onFilterChange: () -> Unit,
     compact: Boolean,
     state: NoticesUiState,
@@ -124,6 +125,9 @@ internal fun NoticesPage(
         null -> state.notices
         else -> deviceNotices.filter { it.courseId == selectedSource }
     }
+    val important = remember(current, actions.keywords) {
+        current.filter { it.matchesAny(actions.keywords) }.mapTo(hashSetOf()) { it.identity }
+    }
     val sorted = current.sortedWith(compareByDescending<NoticeEntity> { actions.flag(it)?.pinnedAt ?: 0L }
         .thenByDescending { it.sourceId == ONE_SOURCE_ID && it.courseId == "pinned" }
         .thenByDescending { it.postedAtEpochMs })
@@ -131,7 +135,8 @@ internal fun NoticesPage(
     val visible = if (manager.savedOnly) sorted.filter { actions.flag(it)?.savedAt != null } else sorted
     val unreadNoticeCount = remember(state.notices) { state.notices.count { !it.isRead } }
     val cutoff = System.currentTimeMillis() - 30L * 86400000L
-    val (history, recent) = visible.partition {
+    val (pins, ordinary) = visible.partition { actions.flag(it)?.pinnedAt != null || it.identity in important }
+    val (history, recent) = ordinary.partition {
         actions.reading != it.identity && !manager.savedOnly && (it.isRead || it.postedAtEpochMs < cutoff) &&
             actions.flag(it)?.pinnedAt == null && it.courseId != "pinned"
     }
@@ -161,7 +166,7 @@ internal fun NoticesPage(
     }
     CompositionLocalProvider(LocalSelection provides manager) {
     val sources = PushSource.entries
-    ScrollableScreen("通知", compact, bottom = 112.dp, scroll = scroll, sticky = {
+    ScrollableScreen("通知", compact, bottom = 112.dp, scroll = scroll, onSearch = onSearch, sticky = {
         val options = listOf(null) + sources.map { it.packageName } + ONE_SOURCE_ID
         val position by animateFloatAsState(
             options.indexOfFirst { it == selectedSource }.coerceAtLeast(0).toFloat(),
@@ -206,6 +211,7 @@ internal fun NoticesPage(
             else if (last > 0L && current.isEmpty()) NoticeInfoCard("暂无公告", "最近 30 天和置顶公告")
         }
         if (selectedSource != null || !showAssignments) MessageControls(manager, current, actions)
+        if (selectedSource != null) pins.forEach { item -> NoticeRow(item, { onOpenNotice(item) }) }
         if (selectedSource == ONE_SOURCE_ID) {
             recent.forEach { item -> NoticeRow(item, { onOpenNotice(item) }) }
         }
@@ -280,8 +286,9 @@ internal fun NoticesPage(
                     AssignmentList(sections, now, collapsedSections, toggleSection, onOpenAssignment)
                 }
             } else {
-                if (manager.savedOnly) visible.forEach { item -> NoticeRow(item, { onOpenNotice(item) }) }
-                else AnnouncementList(visible, collapsedSections, toggleSection, onOpenNotice)
+                pins.forEach { item -> NoticeRow(item, { onOpenNotice(item) }) }
+                if (manager.savedOnly) ordinary.forEach { item -> NoticeRow(item, { onOpenNotice(item) }) }
+                else if (ordinary.isNotEmpty() || pins.isEmpty()) AnnouncementList(ordinary, collapsedSections, toggleSection, onOpenNotice)
             }
         }
     }
@@ -292,7 +299,8 @@ internal fun NoticesPage(
 private fun CanvasStatusCard(state: NoticesUiState, onSync: () -> Unit, onOpenSettings: () -> Unit) {
     val requiresReauth = state.syncState?.lastErrorCategory?.startsWith("FEEDS") != true
     val dotColor = when {
-        requiresReauth -> Color(0xFFD14343)
+        requiresReauth || state.syncState.requiresReauth || state.syncState.lastErrorCategory == "FEEDS_FAILED" -> Color(0xFFD14343)
+        state.syncState.lastErrorCategory == "FEEDS_PARTIAL" -> Color(0xFFE39627)
         else -> Color(0xFF22A06B)
     }
     Row(
@@ -305,7 +313,13 @@ private fun CanvasStatusCard(state: NoticesUiState, onSync: () -> Unit, onOpenSe
         Text("Canvas", color = scheme.onSurface, style = fonts.body1, fontWeight = FontWeight.Medium)
         Spacer(Modifier.width(8.dp))
         Text(
-            if (requiresReauth) "需要连接订阅" else "每 6 小时同步",
+            when {
+                requiresReauth -> "需要连接订阅"
+                state.syncState.requiresReauth -> "需验证网页登录"
+                state.syncState.lastErrorCategory == "FEEDS_FAILED" -> "同步失败"
+                state.syncState.lastErrorCategory == "FEEDS_PARTIAL" -> "部分更新"
+                else -> "每 6 小时同步"
+            },
             color = scheme.onSurfaceVariantSummary,
             style = fonts.footnote1,
         )
@@ -409,7 +423,7 @@ private fun NoticeRow(notice: NoticeEntity, onClick: () -> Unit, embedded: Boole
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                (if (flag?.pinnedAt != null) "置顶 · " else "") + (if (flag?.savedAt != null) "★ " else "") + notice.title,
+                (if (flag?.pinnedAt != null) "置顶 · " else if (notice.matchesAny(actions.keywords)) "关键词置顶 · " else "") + (if (flag?.savedAt != null) "★ " else "") + notice.title,
                 color = scheme.onSurface,
                 style = fonts.body1,
                 fontWeight = if (notice.isRead) FontWeight.Medium else FontWeight.Bold,

@@ -59,7 +59,7 @@ internal fun realScheduleDisplay(snapshot: TimetableSnapshot, today: LocalDate, 
     val periodText = term.periods.sortedBy { it.index }.map { it.start to it.end }
     val homeWeek = term.weekOf(today).coerceIn(1, term.totalWeeks)
     return ScheduleDisplay(
-        key = "real-${snapshot.importedAtEpochMs}",
+        key = "real-${term.id}-${snapshot.importedAtEpochMs}",
         termName = term.name,
         firstMonday = term.firstMondayDate(),
         totalWeeks = term.totalWeeks,
@@ -88,8 +88,8 @@ internal fun realScheduleDisplay(snapshot: TimetableSnapshot, today: LocalDate, 
     )
 }
 
-internal fun calendarScheduleDisplay(today: LocalDate, exams: ExamSnapshot? = null): ScheduleDisplay {
-    val term = exams?.term ?: com.toddvibeslop.tjinformationaggregation.school.TongjiSchoolConfig.term("")
+internal fun calendarScheduleDisplay(today: LocalDate, exams: ExamSnapshot? = null, active: Term? = null): ScheduleDisplay {
+    val term = exams?.term ?: active ?: com.toddvibeslop.tjinformationaggregation.school.TongjiSchoolConfig.term("")
     return ScheduleDisplay(
         key = "tongji-calendar-${term.id}",
         termName = term.name,

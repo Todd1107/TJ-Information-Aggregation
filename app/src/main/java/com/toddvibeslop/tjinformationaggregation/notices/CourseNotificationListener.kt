@@ -6,6 +6,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.room.withTransaction
 import com.toddvibeslop.tjinformationaggregation.notices.data.NoticeEntity
 import com.toddvibeslop.tjinformationaggregation.notices.data.NoticesDatabase
@@ -112,7 +115,7 @@ internal suspend fun saveDeviceNotice(database: NoticesDatabase, item: NoticeEnt
     }
 }
 
-@Volatile internal var connected = false
+internal var connected by mutableStateOf(false)
 private val activeActions = java.util.concurrent.ConcurrentHashMap<String, android.app.PendingIntent>()
 
 internal fun openDeviceNotice(context: Context, item: NoticeEntity): Boolean {

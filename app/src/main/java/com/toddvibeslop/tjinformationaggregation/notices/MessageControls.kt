@@ -17,6 +17,7 @@ internal class NoticeActions(
     val school: List<NoticeEntity>,
     flags: List<NoticeFlags>,
     val channel: String?,
+    val keywords: List<String>,
     val visible: Boolean,
     val oneStatus: OneStatus,
     val reading: Triple<String, String, String>?,

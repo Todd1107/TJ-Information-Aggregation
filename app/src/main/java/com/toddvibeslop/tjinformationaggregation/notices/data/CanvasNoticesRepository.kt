@@ -133,13 +133,12 @@ class CanvasNoticesRepository(
         val details = assignmentDetails(credential.userId)
         val anySuccess = calendar != null || successful > 0 || details.items.isNotEmpty()
         val complete = details.warning == null && calendar != null && successful == feeds.total
-        val report = when {
-            !anySuccess -> "同步失败，请检查网络或重新连接订阅"
-            details.warning != null -> details.warning
-            calendar == null -> "日历暂未更新"
-            successful == 0 -> "公告暂未更新"
-            else -> ""
-        }
+        val report = listOfNotNull(
+            details.warning ?: if (!complete) "上次验证已登录" else null,
+            if (calendar == null) "日历暂未更新" else null,
+            if (successful < feeds.total) "公告更新 $successful/${feeds.total} 门，未覆盖的课程保留原缓存" else null,
+            if (!anySuccess) "同步失败，请检查网络或重新连接订阅" else null,
+        ).joinToString(" · ")
         database.withTransaction {
             val oldNotices = dao.listNotices(CANVAS_SOURCE_ID, key)
             val merge = NoticeMerge.merge(key, announcements.distinctBy { it.remoteId }, oldNotices, nowMs)
@@ -156,8 +155,13 @@ class CanvasNoticesRepository(
             dao.upsertSyncState(previous.copy(
                 lastAttemptAtEpochMs = nowMs,
                 lastSuccessAtEpochMs = if (anySuccess) nowMs else previous.lastSuccessAtEpochMs,
-                requiresReauth = false,
-                lastErrorCategory = if (complete) "FEEDS" else "FEEDS_PARTIAL",
+                requiresReauth = details.warning?.let { "登录" in it || "账号不一致" in it } == true,
+                lastErrorCategory = when {
+                    complete -> "FEEDS"
+                    anySuccess -> "FEEDS_PARTIAL"
+                    else -> "FEEDS_FAILED"
+                },
+                consecutiveFailures = if (anySuccess) 0 else previous.consecutiveFailures + 1,
                 lastErrorMessage = report,
                 cooldownUntilEpochMs = null,
             ))

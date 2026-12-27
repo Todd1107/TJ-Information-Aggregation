@@ -45,7 +45,6 @@ internal fun PlanSettings() {
     val today = LocalDate.now(campusZone).coerceIn(plan.firstMonday, plan.firstMonday.plusWeeks(plan.totalWeeks.toLong()).minusDays(1))
     SettingsSection("本学期安排") {
         ActionCard("节假日调课", "整日补课、调休或连续放假") { open(Change(ChangeKind.Transfer, today.toString())) }
-        ActionCard("添加日程", "也可以长按周视图空白处添加") { open(personal(today)) }
     }
     if (plan.changes.isNotEmpty()) SettingsSection("日程与调课记录") {
         plan.changes.sortedBy { it.target }.forEach { item ->
