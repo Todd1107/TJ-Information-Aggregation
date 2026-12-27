@@ -74,7 +74,7 @@ internal suspend fun renderWidgets(context: Context, widgets: Map<Int, Int>, ite
         val heading = if (layout == R.layout.widget_next) {
             val card = RemoteViews(app, R.layout.widget_feature)
             card.setTextViewText(R.id.subject, next?.entry?.title ?: "暂无课程")
-            card.setTextViewText(R.id.room, next?.let { listOf(it.entry.time.take(5), it.entry.room).joinToString("  ") } ?: "打开课表")
+            card.setTextViewText(R.id.room, next?.let { listOf(it.entry.time.take(5), it.entry.room).joinToString("  ") } ?: "打开日程")
             if (next != null && next.start-now < 86400000L) {
                 card.setChronometerCountDown(R.id.remaining, true)
                 card.setChronometer(R.id.remaining, SystemClock.elapsedRealtime() + next.start-System.currentTimeMillis(), "%s", true)

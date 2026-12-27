@@ -75,20 +75,42 @@ class PlannerTest {
         assertNotNull(base.batchIssue(listOf(holiday, holiday), emptyList()))
     }
 
-    @Test fun minuteGridScalesLunchAndOutsideHours() {
-        val changes = listOf("06:20" to "07:20", "12:05" to "12:35", "21:00" to "21:15").map {
-            personal(monday).copy(startTime = it.first, endTime = it.second)
-        }
-        val plan = base.adjusted(changes)
-        val events = plan.onDate(monday).filter { it.personal }
-        val axis = MinuteAxis(base.periods, events)
-        assertEquals(380,axis.origin)
-        assertEquals(1275,axis.limit)
-        assertEquals(axis.span(events[0]), axis.span(events[1])*2, 0.001f)
-        assertEquals(725,axis.at(axis.offset(725)))
-        assertFalse(plan.hasConflict(monday))
-        val first = plan.timeline().first()
-        assertEquals(monday.atTime(6,20).atZone(campusZone).toInstant().toEpochMilli(),first.start)
+    private fun event(start: String, end: String) =
+        base.adjusted(listOf(personal(monday).copy(startTime = start, endTime = end))).entries.single { it.personal }
+
+    @Test fun defaultGridNeverStretchesForPersonalEvents() {
+        val events = listOf(event("06:20","07:20"), event("09:35","10:00"), event("21:00","21:15"), event("10:15","10:30"))
+        val grid = PeriodGrid(base.periods, events)
+        assertEquals(base.periods.indices.toList(), grid.positions)
+        assertEquals(11, grid.rows)
+        assertEquals(2f + 1f/3, grid.top(events.last()), .001f)
+        assertEquals(1f/3, grid.span(events.last()), .001f)
+        assertEquals(2f, grid.span(one), .001f)
+        assertTrue(events.take(3).all { grid.span(it) == 0f })
+        val lesson = base.adjusted(listOf(events.first().adjustment!!)).timeline().first()
+        assertEquals(monday.atTime(6,20).atZone(campusZone).toInstant().toEpochMilli(), lesson.start)
+    }
+
+    @Test fun eachOccupiedLongBreakAddsOnlyOneRow() {
+        val lunch = event("12:10","12:50")
+        val grid = PeriodGrid(base.periods, listOf(lunch,event("12:30","14:00")))
+        assertEquals(12,grid.rows)
+        assertEquals(listOf(4),grid.breaks)
+        assertEquals(4f + 35f/115,grid.top(lunch),.001f)
+        assertEquals(40f/115, grid.span(lunch),.001f)
+        assertEquals(5,grid.positions[4])
+        assertEquals("11:35",grid.draft(monday,4).startTime)
+        assertEquals(5,grid.draft(monday,5).first)
+        val both = PeriodGrid(base.periods, listOf(event("11:30","19:00")))
+        assertEquals(13,both.rows)
+        assertEquals(10,both.positions[8])
+        assertEquals("18:30",both.draft(monday,9).endTime)
+    }
+
+    @Test fun exactBreakBoundariesKeepCompactLayout() {
+        val grid = PeriodGrid(base.periods, listOf(event("11:00","11:35"),event("13:30","17:05"),event("18:30","20:00")))
+        assertEquals(11,grid.rows)
+        assertTrue(grid.breaks.isEmpty())
     }
 
     @Test fun minuteBoundariesAreExclusive() {

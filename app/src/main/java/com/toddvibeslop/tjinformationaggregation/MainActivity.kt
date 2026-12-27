@@ -132,7 +132,7 @@ class MainActivity : ComponentActivity() {
 }
 
 internal enum class Section(val title: String, val icon: () -> ImageVector, val headline: String, val hint: String = "") {
-    Schedule("课表", { Icons.Filled.CalendarMonth }, "还没有课表", "点右上角「更多」导入课程"),
+    Schedule("日程", { Icons.Filled.CalendarMonth }, "还没有日程", "点右上角「更多」导入课程"),
     Notices("通知", { Icons.Filled.Notifications }, "暂无通知", "连接 Canvas 后可手动同步课程公告"),
     More("其他", { Icons.Filled.GridView }, "暂无其他功能"),
     Profile("我的", { Icons.Filled.Person }, "学校网页导入"),

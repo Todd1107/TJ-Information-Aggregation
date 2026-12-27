@@ -125,15 +125,42 @@ internal val ScheduleEntry.startMinute get() = clockMinute(time.substringBefore(
 internal val ScheduleEntry.endMinute get() = clockMinute(time.substringAfter(" – "))
 internal val ScheduleEntry.personal get() = adjustment?.kind == ChangeKind.Personal
 
-// Continuous time only on weeks containing personal events. Preserve compact period rows elsewhere.
-internal class MinuteAxis(periods: List<Pair<String, String>>, entries: List<ScheduleEntry>) {
-    val starts = periods.map { clockMinute(it.first) }
-    val ends = periods.map { clockMinute(it.second) }
-    val origin = minOf(starts.first(), entries.minOf { it.startMinute })
-    val limit = maxOf(ends.last(), entries.maxOf { it.endMinute })
-    fun offset(minute: Int) = (minute - origin) / 45f
-    fun span(entry: ScheduleEntry) = (entry.endMinute - entry.startMinute) / 45f
-    fun at(fraction: Float) = (origin + (fraction * 45).toInt()).coerceIn(0, 1438)
+// Coordinates are in timetable rows. A long break costs one row only when used.
+internal class PeriodGrid(periods: List<Pair<String, String>>, entries: List<ScheduleEntry>) {
+    private val starts = periods.map { clockMinute(it.first) }
+    private val ends = periods.map { clockMinute(it.second) }
+    val breaks = (1 until periods.size).filter { i ->
+        starts[i] - ends[i-1] >= 60 && entries.any {
+            it.personal && it.startMinute < starts[i] && it.endMinute > ends[i-1]
+        }
+    }
+    val rows = periods.size + breaks.size
+    val positions = starts.indices.map { i -> i + breaks.count { it <= i } }
+
+    fun offset(minute: Int): Float {
+        for (i in starts.indices) {
+            val row = positions[i].toFloat()
+            if (minute < starts[i]) {
+                if (i !in breaks) return row
+                return row - (starts[i] - minute).toFloat() / (starts[i] - ends[i-1])
+            }
+            if (minute <= ends[i]) return row + (minute - starts[i]).toFloat() / (ends[i] - starts[i])
+        }
+        return rows.toFloat()
+    }
+
+    fun top(entry: ScheduleEntry) = if (entry.personal) offset(entry.startMinute)
+        else positions[entry.first-1].toFloat()
+
+    fun span(entry: ScheduleEntry) = if (entry.personal) offset(entry.endMinute) - top(entry)
+        else (positions[entry.last-1] - positions[entry.first-1] + 1).toFloat()
+
+    fun draft(date: LocalDate, row: Int): Change {
+        val index = positions.indexOf(row)
+        if (index >= 0) return personal(date, index + 1)
+        val after = breaks.first { positions[it] - 1 == row }
+        return personal(date).copy(startTime = minuteClock(ends[after-1]), endTime = minuteClock(starts[after]))
+    }
 }
 
 internal fun minuteBlocks(entries: List<ScheduleEntry>): List<OverviewBlock> {

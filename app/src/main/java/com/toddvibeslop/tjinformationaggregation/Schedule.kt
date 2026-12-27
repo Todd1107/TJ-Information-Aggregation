@@ -130,6 +130,19 @@ internal fun Schedule(
     var selectedDay by rememberSaveable { mutableIntStateOf(today.dayOfWeek.value) }
     val edit = LocalEdit.current
     val daily = courseView == CourseView.Day
+    var agendaDate by remember { androidx.compose.runtime.mutableStateOf<LocalDate?>(null) }
+    agendaDate?.let { date ->
+        val week = display.week(date)
+        var closing by remember { androidx.compose.runtime.mutableStateOf(false) }
+        var next by remember { androidx.compose.runtime.mutableStateOf<ScheduleOccurrence?>(null) }
+        WindowBottomSheet(show = !closing, backgroundColor = scheme.surface, cornerRadius = 32.dp,
+            insideMargin = DpSize(16.dp, 8.dp), onDismissRequest = { closing = true },
+            onDismissFinished = { agendaDate = null; next?.let(choose) }) {
+            Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+                DayAgenda(date, display.onDate(date), week) { next = it; closing = true }
+            }
+        }
+    }
     val layout = windowLayout
     val gutter = if (layout.tablet) 52.dp else 34.dp
     val foot = if (layout.rail) 8.dp else if (layout.tablet) 90.dp else 68.dp
@@ -161,24 +174,26 @@ internal fun Schedule(
                 )
                 repeat(7) { day ->
                     val date = monday.plusDays(day.toLong())
+                    val hasEvents = !daily && dayEntries[day+1].orEmpty().any { it.personal }
                     val active = if (daily) selectedDay == day + 1 else date == today
                     val ink = if (active) Color.Black else scheme.onSurfaceVariantSummary
                     Column(
                         Modifier.weight(1f).padding(2.dp)
                             .then(if (daily) Modifier.press { selectedDay = day + 1 }.semantics {
                                 selected = active
-                            } else Modifier)
+                            } else if (hasEvents) Modifier.press { agendaDate = date } else Modifier)
                             .background(if (active) scheme.secondaryContainer else Color.Transparent, RoundedCornerShape(14.dp))
                             .padding(vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text((display.dayLabel(date)?.let { "$it " } ?: "") + "周${weekdays[day]}", fontSize = if (layout.tablet) 13.sp else 11.sp, color = ink)
-                        Text(
-                            if (date.dayOfMonth == 1) "${date.monthValue}/1" else date.dayOfMonth.toString(),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ink,
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (date.dayOfMonth == 1) "${date.monthValue}/1" else date.dayOfMonth.toString(),
+                                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ink,
+                            )
+                            if (hasEvents) Box(Modifier.padding(start = 2.dp).size(4.dp).background(scheme.primary, CircleShape))
+                        }
                     }
                 }
             }
@@ -197,10 +212,9 @@ internal fun Schedule(
                     46.dp * LocalDensity.current.fontScale.coerceAtLeast(1f),
                 )
                 val axis = remember(dayEntries, display.periods) {
-                    val all = dayEntries.values.flatten()
-                    if (all.any { it.personal }) MinuteAxis(display.periods, all) else null
+                    PeriodGrid(display.periods, dayEntries.values.flatten())
                 }
-                val grid = unit * (axis?.let { it.offset(it.limit) } ?: display.periods.size.toFloat())
+                val grid = unit * axis.rows
                 val dayWidth = (maxWidth - gutter) / 7
                 Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(bottom = foot)) {
                     if (weekExams.isNotEmpty()) ExamAgenda(weekExams)
@@ -213,7 +227,7 @@ internal fun Schedule(
                             val width = (size.width - left).coerceAtLeast(0f)
                             val radius = CornerRadius(5.dp.toPx())
                             repeat(display.periods.size) { index ->
-                                val y = axis?.let { it.offset(it.starts[index]) } ?: index.toFloat()
+                                val y = axis.positions[index]
                                 drawRoundRect(
                                     rowInk.copy(alpha = if ((index / 4) % 2 == 0) .018f else .035f),
                                     topLeft = Offset(left, y * band + inset),
@@ -241,17 +255,13 @@ internal fun Schedule(
                             }
                         }
                         Box(Modifier.width(gutter).height(grid)) {
-                            if (axis != null) {
-                                for (minute in 60..1380 step 60) {
-                                    if (minute < axis.origin + 8 || minute > axis.limit - 8 ||
-                                        axis.starts.indices.any { minute in (axis.starts[it]-8)..(axis.ends[it]+8) }) continue
-                                    Text(minuteClock(minute), Modifier.width(gutter)
-                                        .offset(y = unit * axis.offset(minute) - 7.dp), fontSize = 10.sp,
-                                        color = timeColor, textAlign = TextAlign.Center)
-                                }
+                            for (i in axis.breaks) {
+                                Text(if (i == 4) "午休" else "晚休", Modifier.width(gutter)
+                                    .offset(y = unit * (axis.positions[i] - 1)).height(unit).wrapContentHeight(),
+                                    fontSize = 10.sp, color = timeColor, textAlign = TextAlign.Center)
                             }
                             labels.forEachIndexed { index, label ->
-                                val y = axis?.let { it.offset(it.starts[index]) } ?: index.toFloat()
+                                val y = axis.positions[index]
                                 Text(label, Modifier.fillMaxWidth().offset(y = unit * y).height(unit).wrapContentHeight(),
                                     fontSize = if (layout.tablet) 11.sp else 9.sp, lineHeight = 12.sp, textAlign = TextAlign.Center)
                             }
@@ -259,19 +269,16 @@ internal fun Schedule(
                         Row(Modifier.fillMaxWidth().padding(start = gutter)) {
                             for (day in 1..7) {
                                 val entries = dayEntries[day].orEmpty()
-                                val blocks = remember(entries, axis) { if (axis != null) minuteBlocks(entries) else dayBlocks(entries) }
+                                val blocks = remember(entries, axis) {
+                                    if (entries.any { it.personal }) minuteBlocks(entries.filter { axis.span(it) > 0f })
+                                    else dayBlocks(entries)
+                                }
                                 Box(Modifier.weight(1f).height(grid).pointerInput(monday, day, unit, axis) {
                                     detectTapGestures(onLongPress = { pos ->
                                         val fraction = pos.y / unit.toPx()
                                         val date = monday.plusDays(day-1L)
-                                        if (axis != null) {
-                                            val start = axis.at(fraction)
-                                            edit(personal(date).copy(startTime = minuteClock(start),
-                                                endTime = minuteClock(minOf(1439, start+45))))
-                                        } else {
-                                            val slot = fraction.toInt() + 1
-                                            if (slot in 1..display.periods.size) edit(personal(date, slot))
-                                        }
+                                        val row = fraction.toInt()
+                                        if (row in 0 until axis.rows) edit(axis.draft(date, row))
                                     })
                                 }) {
                                     blocks.forEach { block ->
@@ -279,8 +286,8 @@ internal fun Schedule(
                                         val laneCount = block.lanes
                                         val laneWidth = dayWidth / laneCount
                                         val lane = block.lane
-                                        val top = axis?.offset(lesson.startMinute) ?: (lesson.first - 1).toFloat()
-                                        val span = axis?.span(lesson) ?: (lesson.last - lesson.first + 1).toFloat()
+                                        val top = axis.top(lesson)
+                                        val span = axis.span(lesson)
                                         LessonTile(
                                             lesson = lesson,
                                             tileWidth = laneWidth,
@@ -294,16 +301,6 @@ internal fun Schedule(
                                             },
                                         )
                                     }
-                                }
-                            }
-                        }
-                    }
-                    if (axis != null) {
-                        dayEntries.toSortedMap().forEach { (day, entries) ->
-                            entries.filter { it.personal }.sortedBy { it.startMinute }.forEach { entry ->
-                                val date = monday.plusDays(day-1L)
-                                ActionCard(entry.title, "周${weekdays[day-1]} · ${entry.time}  ${entry.room}") {
-                                    choose(ScheduleOccurrence(entry, week, date))
                                 }
                             }
                         }
@@ -352,8 +349,12 @@ private fun LessonTile(
             .then(if (active) Modifier.border(1.5.dp, ink.copy(alpha = .6f), RoundedCornerShape(11.dp)) else Modifier)
             .semantics { contentDescription = description },
     ) {
+        if (lesson.personal && height < 16.dp) {
+            Box(Modifier.fillMaxSize().background(ink.copy(alpha = .38f)))
+            return@Box
+        }
         val roomy = tileWidth >= 82.dp
-        val short = height < 32.dp || (height < 60.dp && roomy)
+        val short = height < 32.dp || (height < 60.dp && (roomy || lesson.personal))
         val size = ((tileWidth.value - 7f) / 3f).coerceIn(8f, if (short) 13f else if (roomy) 15f else 13f) / LocalDensity.current.fontScale.coerceAtLeast(1f)
         Box(Modifier.align(Alignment.TopCenter).padding(horizontal = 7.dp).offset(y = 2.dp)
             .height(2.dp).fillMaxWidth().background(ink.copy(alpha = .40f), CircleShape))
@@ -371,14 +372,23 @@ private fun LessonTile(
                 textAlign = TextAlign.Center,
                 maxLines = if (short) 1 else if (roomy) 2 else 4, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
-            Text(
-                if (lesson.personal) (if (height >= 74.dp) lesson.time.replace(" – ", "\n") else lesson.time.take(5)) else if (roomy) lesson.room else lesson.room.replace(" ", "\n"),
-                color = ink.copy(alpha = .88f),
-                fontSize = (size * .88f).sp,
-                lineHeight = (size * 1.1f).sp,
-                textAlign = TextAlign.Center,
-                maxLines = if (short) 1 else 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            )
+            if (lesson.personal) {
+                if (tileWidth >= 36.dp && height >= 44.dp) {
+                    val clockSize = minOf(11f, (tileWidth.value - 8) / 3.1f) / LocalDensity.current.fontScale.coerceAtLeast(1f)
+                    Text(if (height >= 86.dp) lesson.time.replace(" – ", "\n") else lesson.time.take(5),
+                        color = ink.copy(alpha = .9f), fontSize = clockSize.sp, lineHeight = (clockSize * 1.15f).sp,
+                        textAlign = TextAlign.Center, softWrap = false)
+                }
+            } else {
+                Text(
+                    if (roomy) lesson.room else lesson.room.replace(" ", "\n"),
+                    color = ink.copy(alpha = .88f),
+                    fontSize = (size * .88f).sp,
+                    lineHeight = (size * 1.1f).sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = if (short) 1 else 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
             if (roomy && !short && !conflicting && lesson.teacher.isNotBlank() && height >= 100.dp) {
                 Text(lesson.teacher, color = ink.copy(alpha = .8f), fontSize = 12.sp, maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)

@@ -1,8 +1,5 @@
 package com.toddvibeslop.tjinformationaggregation
 
-import android.app.DatePickerDialog
-import android.app.AlertDialog
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
@@ -12,12 +9,10 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.extra.SuperSwitch
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -50,7 +45,7 @@ internal fun PlanSettings() {
     val today = LocalDate.now(campusZone).coerceIn(plan.firstMonday, plan.firstMonday.plusWeeks(plan.totalWeeks.toLong()).minusDays(1))
     SettingsSection("本学期安排") {
         ActionCard("节假日调课", "整日补课、调休或连续放假") { open(Change(ChangeKind.Transfer, today.toString())) }
-        ActionCard("添加日程", "也可以长按周课表空白处添加") { open(personal(today)) }
+        ActionCard("添加日程", "也可以长按周视图空白处添加") { open(personal(today)) }
     }
     if (plan.changes.isNotEmpty()) SettingsSection("日程与调课记录") {
         plan.changes.sortedBy { it.target }.forEach { item ->
@@ -74,7 +69,7 @@ private fun InputRow(label: String, value: String, update: (String) -> Unit) {
 
 @Composable
 internal fun EditPlan(base: ScheduleDisplay, initial: Change, close: () -> Unit, save: (List<Change>) -> Unit) {
-    val context = LocalContext.current
+    var picker by rememberSaveable { mutableStateOf<PlanField?>(null) }
     var batch by rememberSaveable(initial, stateSaver = batchSaver) { mutableStateOf(listOf(initial)) }
     var index by rememberSaveable(initial) { mutableIntStateOf(0) }
     val item = batch[index]
@@ -87,30 +82,13 @@ internal fun EditPlan(base: ScheduleDisplay, initial: Change, close: () -> Unit,
     val dest = LocalDate.parse(item.target)
     val start = item.startTime ?: base.periods[item.first-1].first
     val end = item.endTime ?: base.periods[item.last-1].second
-    fun pickTime(isStart: Boolean) {
-        val value = java.time.LocalTime.parse(if (isStart) start else end)
-        android.app.TimePickerDialog(context, { _, hour, minute ->
-            val clock = java.time.LocalTime.of(hour, minute).toString()
-            update(if (isStart) item.copy(startTime = clock) else item.copy(endTime = clock))
-        }, value.hour, value.minute, true).show()
-    }
     val existing = base.changes.any { it.id == item.id }
     val rest = remember(base, initial) { base.changes.filterNot { it.id == initial.id } }
-    fun pick(date: LocalDate, result: (String) -> Unit) {
-        DatePickerDialog(context, { _, year, month, day -> result(LocalDate.of(year, month + 1, day).toString()) },
-            date.year, date.monthValue - 1, date.dayOfMonth).apply {
-            val zone = ZoneId.systemDefault()
-            datePicker.minDate = base.firstMonday.atStartOfDay(zone).toInstant().toEpochMilli()
-            datePicker.maxDate = base.firstMonday.plusWeeks(base.totalWeeks.toLong()).atStartOfDay(zone).toInstant().toEpochMilli() - 1
-        }.show()
-    }
-    fun slot(start: Boolean) {
-        val slots = base.periods.mapIndexed { index, pair -> "第 ${index + 1} 节    ${pair.first} – ${pair.second}" }
-        AlertDialog.Builder(context).setTitle(if (start) "开始节次" else "结束节次")
-            .setItems(slots.toTypedArray()) { _, i ->
-                update(if (start) item.copy(first = i+1, last = maxOf(item.last, i+1)) else item.copy(last = i+1, first = minOf(item.first, i+1)))
-
-            }.show()
+    picker?.let { field ->
+        PlanPicker(field, item, base) { change ->
+            if (change != null) update(change)
+            picker = null
+        }
     }
     val candidate = if (cancel) item.copy(target = item.date) else item.copy(title = item.title.trim(), room = item.room.trim())
     val original = LocalOriginal.current ?: return
@@ -152,20 +130,20 @@ internal fun EditPlan(base: ScheduleDisplay, initial: Change, close: () -> Unit,
         if (!cancel) SettingsSection(if (holiday || transfer) "调整日期" else "时间与地点") {
             if (personal) InputRow("名称", item.title) { update(item.copy(title = it)) }
             if (holiday || transfer) ActionCard(if (holiday) "放假开始" else "原上课日", dayFormat.format(source)) {
-                pick(source) { update(item.copy(date = it, target = if (holiday && it > item.target) it else item.target)) }
+                picker = PlanField.Source
             }
             ActionCard(if (holiday) "放假结束（含当天）" else if (transfer) "补课日" else "日期", dayFormat.format(dest)) {
-                pick(dest) { update(item.copy(target = it, date = if (personal) it else item.date)) }
+                picker = PlanField.Target
             }
             if (transfer) SuperSwitch(item.replaceDay, { update(item.copy(replaceDay = it)) }, "替换补课日原有课程",
                 summary = "默认保留补课日原有课程。个人日程、考试和单独调整始终保留")
             if (!holiday && !transfer) {
                 if (personal) {
-                    ActionCard("开始时间", start) { pickTime(true) }
-                    ActionCard("结束时间", end) { pickTime(false) }
+                    ActionCard("开始时间", start) { picker = PlanField.Start }
+                    ActionCard("结束时间", end) { picker = PlanField.End }
                 } else {
-                    ActionCard("开始", "第 ${item.first} 节 · ${base.periods[item.first-1].first}") { slot(true) }
-                    ActionCard("结束", "第 ${item.last} 节 · ${base.periods[item.last-1].second}") { slot(false) }
+                    ActionCard("开始", "第 ${item.first} 节 · ${base.periods[item.first-1].first}") { picker = PlanField.First }
+                    ActionCard("结束", "第 ${item.last} 节 · ${base.periods[item.last-1].second}") { picker = PlanField.Last }
                 }
                 InputRow("地点", item.room) { update(item.copy(room = it)) }
             }

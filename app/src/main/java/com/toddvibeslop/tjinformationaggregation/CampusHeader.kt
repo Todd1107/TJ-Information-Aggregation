@@ -68,7 +68,7 @@ internal fun CampusHeader(
                 style = fonts.title3, color = scheme.onSurface, fontWeight = FontWeight.Medium)
             showWeek -> WeekTitle(weeks, homeWeek, if (weeks.currentPage + 1 in examWeeks) "考试周" else badge,
                 Modifier.fillMaxWidth().padding(end = 116.dp))
-            else -> Text("课表", Modifier.height(56.dp).wrapContentHeight().padding(start = 16.dp),
+            else -> Text(section.title, Modifier.height(56.dp).wrapContentHeight().padding(start = 16.dp),
                 style = fonts.title3, color = scheme.onSurface, fontWeight = FontWeight.Medium)
         }
         Row(Modifier.align(Alignment.TopEnd).height(56.dp).padding(end = 12.dp),
