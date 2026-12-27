@@ -19,3 +19,6 @@ local.properties
 *.keystore
 .kotlin/
 *.log
+/[Aa][Gg][Ee][Nn][Tt][Ss].[Mm][Dd]
+*.p12
+*.dpapi

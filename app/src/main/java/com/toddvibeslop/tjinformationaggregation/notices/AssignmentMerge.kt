@@ -8,6 +8,25 @@ object AssignmentMerge {
 
     private fun day(time: Long) = java.time.Instant.ofEpochMilli(time).atZone(schoolZone).toLocalDate()
 
+    fun mergeFeeds(
+        accountKey: String,
+        calendar: List<CanvasIncomingAssignment>,
+        details: List<CanvasIncomingAssignment>,
+        existing: List<AssignmentEntity>,
+        nowEpochMs: Long,
+    ): List<AssignmentEntity> {
+        val rows = existing.associateByTo(linkedMapOf()) { it.remoteId }
+        val events = mergeCalendar(accountKey, calendar, existing, nowEpochMs)
+        events.associateByTo(rows) { it.remoteId }
+        // iCal may identify an assignment only by UID. Replace its placeholder when a course is known.
+        val exact = merge(accountKey, details, existing, nowEpochMs).assignments
+        for (item in events + exact) {
+            if (item.courseId != "calendar") rows.remove("calendar:" + item.remoteId.substringAfter(':'))
+        }
+        exact.associateByTo(rows) { it.remoteId }
+        return rows.values.toList()
+    }
+
     fun mergeCalendar(
         accountKey: String,
         incoming: List<CanvasIncomingAssignment>,

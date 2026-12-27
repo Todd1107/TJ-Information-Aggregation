@@ -25,7 +25,6 @@ data class NoticesUiState(
     val courseCount: Int = 0,
     val syncing: Boolean = false,
     val message: String? = null,
-    val needsLegacyChoice: Boolean = false,
 )
 
 class NoticesViewModel(
@@ -34,7 +33,6 @@ class NoticesViewModel(
     private val loading = MutableStateFlow(true)
     private val syncing = MutableStateFlow(false)
     private val message = MutableStateFlow<String?>(null)
-    private val legacyChoice = MutableStateFlow(false)
 
     private data class CoreState(
         val connected: Boolean,
@@ -54,8 +52,8 @@ class NoticesViewModel(
         CoreState(accountKey != null, notices, assignments, syncState, courseCount)
     }
 
-    val state: StateFlow<NoticesUiState> = combine(core, loading, syncing, message, legacyChoice) {
-            coreState, isLoading, isSyncing, currentMessage, needsChoice ->
+    val state: StateFlow<NoticesUiState> = combine(core, loading, syncing, message) {
+            coreState, isLoading, isSyncing, currentMessage ->
         NoticesUiState(
             loading = isLoading,
             connected = coreState.connected,
@@ -65,7 +63,6 @@ class NoticesViewModel(
             courseCount = coreState.courseCount,
             syncing = isSyncing,
             message = currentMessage,
-            needsLegacyChoice = needsChoice,
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, NoticesUiState())
 
@@ -81,19 +78,6 @@ class NoticesViewModel(
         }
     }
 
-    fun connect(rawToken: String, reuseLegacy: Boolean? = null) {
-        if (syncing.value) return
-        message.value = null
-        syncing.value = true
-        viewModelScope.launch {
-            val outcome = runCatching { repository.connect(rawToken, reuseLegacy) }
-                .getOrElse { CanvasSyncOutcome(false, "无法保存或验证访问令牌，请重试") }
-            legacyChoice.value = outcome.needsLegacyChoice
-            message.value = outcome.message
-            syncing.value = false
-        }
-    }
-
     fun subscribe(feeds: CanvasFeeds) {
         if (syncing.value) return
         message.value = null
@@ -101,7 +85,7 @@ class NoticesViewModel(
         viewModelScope.launch {
             val result = runCatching { repository.subscribe(feeds) }
                 .getOrElse { CanvasSyncOutcome(false, "订阅保存或同步失败，请重试") }
-            message.value = result.message
+            message.value = result.message.takeIf { it.isNotBlank() }
             syncing.value = false
         }
     }
@@ -113,7 +97,7 @@ class NoticesViewModel(
         viewModelScope.launch {
             val outcome = runCatching { repository.syncNow() }
                 .getOrElse { CanvasSyncOutcome(false, "同步失败，请稍后重试") }
-            message.value = outcome.message
+            message.value = outcome.message.takeIf { it.isNotBlank() }
             syncing.value = false
         }
     }
@@ -124,7 +108,7 @@ class NoticesViewModel(
         syncing.value = true
         viewModelScope.launch {
             val ok = runCatching { repository.removeCredential() }.isSuccess
-            message.value = if (ok) "已移除访问令牌并清除 Canvas 本地数据" else "移除访问令牌失败，请重试"
+            message.value = if (ok) "已移除订阅并清除 Canvas 本地数据" else "移除订阅失败，请重试"
             syncing.value = false
         }
     }
@@ -149,7 +133,6 @@ class NoticesViewModel(
     }
 
     fun dismissMessage() {
-        legacyChoice.value = false
         message.value = null
     }
 

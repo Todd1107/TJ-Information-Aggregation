@@ -118,7 +118,7 @@ internal fun SchoolWebScreen(
     val webView = remember {
         WebView(context).apply {
             setBackgroundColor(android.graphics.Color.WHITE)
-            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
@@ -224,8 +224,9 @@ internal fun SchoolWebScreen(
         onClose()
     }
 
+    var loginRetry by remember { mutableIntStateOf(0) }
     var oneResult by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(one, retryGeneration) {
+    LaunchedEffect(one, retryGeneration, currentUrl.startsWith("https://iam.tongji.edu.cn/")) {
         if (!one) return@LaunchedEffect
         oneResult = null
         val message = try {
@@ -252,6 +253,9 @@ internal fun SchoolWebScreen(
         if (webView.canGoBack()) webView.goBack() else close()
     }
 
+    val automatic = if (site == null || one) SchoolAutoLogin(webView, loginRetry) else ""
+    val atLogin = com.toddvibeslop.tjinformationaggregation.notices.isSchoolIdentityPage(currentUrl)
+
     LaunchedEffect(pageGeneration) {
         if (pageGeneration > 0 && !loadFailed) {
             withContext(Dispatchers.IO) { CookieManager.getInstance().flush() }
@@ -276,6 +280,7 @@ internal fun SchoolWebScreen(
             val isEmpty = obj?.get("empty")?.jsonPrimitive?.booleanOrNull == true
             lastReason = obj?.get("reason")?.jsonPrimitive?.contentOrNull.orEmpty()
             if (isReady) {
+                SchoolLoginStore(context).signedIn()
                 if (purpose.kind == ImportKind.EXAM && isEmpty) {
                     emptyChecks += 1
                     if (emptyChecks >= 6) {
@@ -326,7 +331,15 @@ internal fun SchoolWebScreen(
                 HyperChip("后退", icon = MiuixIcons.ChevronBackward, click = { webView.goBack() })
             }
         }
-        if (one && !loadFailed) {
+        if (atLogin && automatic.isNotEmpty() && !loadFailed) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(automatic, Modifier.weight(1f), style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
+                if (automatic.startsWith("上次登录")) HyperChip("再次登录") {
+                    loginRetry++
+                    retryGeneration++
+                }
+            }
+        } else if (one && !loadFailed) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(oneResult ?: "请完成登录，正在读取通知公告", Modifier.weight(1f), style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
                 if (oneResult != null) HyperChip("重试") {

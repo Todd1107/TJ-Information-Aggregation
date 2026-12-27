@@ -28,6 +28,52 @@ class AssignmentTest {
         contentType = "application/json; charset=utf-8",
     )
 
+    @Test fun onlyTrustedSchoolIdentityPageCanTriggerAutomaticLogin() {
+        assertTrue(isSchoolIdentityPage("https://iam.tongji.edu.cn/login?service=one"))
+        assertFalse(isSchoolIdentityPage("https://iam.tongji.edu.cn.example.org/login"))
+        assertFalse(isSchoolIdentityPage("https://iam.tongji.edu.cn:8443/login"))
+        assertFalse(isSchoolIdentityPage("http://iam.tongji.edu.cn/login"))
+        assertFalse(isSchoolIdentityPage("https://1.tongji.edu.cn/workbench"))
+    }
+
+    @Test fun sessionChecksAccountBeforeReadingAndDoesNotSendBearer() = runTest {
+        val transport = FakeTransport { url, headers ->
+            assertTrue(url.endsWith("/users/self"))
+            assertFalse("Authorization" in headers)
+            assertEquals("example", headers["Cookie"])
+            response("""while(1);{"id":"7"}""")
+        }
+        val web = CanvasApiClient(CanvasSessionTransport("example", transport))
+        val result = assignmentDetails("8") { web }
+        assertTrue(result.items.isEmpty())
+        assertTrue(result.warning.orEmpty().contains("不一致"))
+        assertEquals(1, transport.requests.size)
+    }
+
+    @Test fun sessionSupplementsCalendarWithoutDuplicatingUid() = runTest {
+        val transport = FakeTransport { url, _ ->
+            when {
+                url.endsWith("/users/self") -> response("""{"id":"7"}""")
+                url.contains("/courses?") -> response("""[{"id":"101","name":"课程"}]""")
+                else -> response("""[{"id":"9","name":"作业","due_at":"2026-12-31T10:00:00Z",
+                    "html_url":"https://canvas.tongji.edu.cn/courses/101/assignments/9",
+                    "submission":{"workflow_state":"submitted","submitted_at":"2026-12-30T10:00:00Z"}}]""")
+            }
+        }
+        val web = CanvasApiClient(CanvasSessionTransport("example", transport))
+        val detail = assignmentDetails("7") { web }.items.single()
+        val calendar = detail.copy(remoteId = "calendar:9", courseId = "calendar", dateOnly = true,
+            submissionState = null, submittedAtEpochMs = null, dueAtEpochMs = detail.dueAtEpochMs!! + 1000)
+        val old = AssignmentMerge.mergeCalendar("a", listOf(calendar), emptyList(), 1)
+        val row = AssignmentMerge.mergeFeeds("a", listOf(calendar), listOf(detail), old, 2).single()
+        assertEquals("101:9", row.remoteId)
+        assertEquals("已提交", assignmentSubmissionLabel(row))
+        assertEquals(detail.dueAtEpochMs, row.dueAtEpochMs)
+        val retry = AssignmentMerge.mergeFeeds("a", listOf(calendar), emptyList(), listOf(row), 3).single()
+        assertEquals(detail.dueAtEpochMs, retry.dueAtEpochMs)
+        assertEquals("已提交", assignmentSubmissionLabel(retry))
+    }
+
     @Test fun assignmentsMapDueDatesSubmissionAndPagination() = runTest {
         val next = "https://canvas.tongji.edu.cn/api/v1/courses/101/assignments?page=2"
         val pageOne = """
@@ -308,6 +354,11 @@ class AssignmentTest {
             excused = false, contentHash = "h", firstSeenAtEpochMs = 1L, fetchedAtEpochMs = 1L,
         )
         assertFalse(assignmentCompleted(base, now))
+        for (state in listOf("graded", "submitted", "pending_review")) {
+            val pending = base.copy(submissionState = state)
+            assertEquals("未提交", assignmentSubmissionLabel(pending, now))
+            assertEquals("已提交", assignmentSubmissionLabel(pending.copy(submittedAtEpochMs = now), now))
+        }
         assertFalse(assignmentCompleted(base.copy(submissionState = "pending_review"), now))
         assertTrue(assignmentCompleted(base.copy(submittedAtEpochMs = 5L), now))
         assertTrue(assignmentCompleted(base.copy(dueAtEpochMs = now - 1L), now))

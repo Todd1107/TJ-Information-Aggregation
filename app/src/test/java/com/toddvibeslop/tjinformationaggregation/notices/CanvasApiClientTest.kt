@@ -113,15 +113,12 @@ class CanvasApiClientTest {
         assertEquals(120L, failure.retryAfterSeconds)
     }
 
-    @Test fun tokenRotationKeepsOnlyTheVerifiedAccountPartition() {
-        val saved = CanvasCredential("old", "partition", userId = "12")
-        assertEquals(true, saved.matchesAccount("12", "new", null))
-        assertEquals(false, saved.matchesAccount("13", "new", true))
-        val legacy = saved.copy(userId = null)
-        assertNull(legacy.matchesAccount("12", "new", null))
-        assertEquals(true, legacy.matchesAccount("12", "new", true))
-        assertEquals(false, legacy.matchesAccount("12", "new", false))
-        assertEquals(true, legacy.matchesAccount("12", "old", null))
+    @Test fun legacyCredentialMigratesWithoutRetainingToken() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val saved = json.decodeFromString<CanvasCredential>("""{"token":"old","accountKey":"partition","userId":"12"}""")
+        assertEquals("partition", saved.accountKey)
+        assertEquals("12", saved.userId)
+        assertEquals(false, json.encodeToString(CanvasCredential.serializer(), saved).contains("token"))
     }
 
     @Test fun permissionFailureDoesNotInvalidateAnAuthenticatedAccount() = runTest {

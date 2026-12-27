@@ -51,7 +51,12 @@ private suspend fun WebView.readPage(): JSONObject? = suspendCancellableCoroutin
     }
 }
 
-internal suspend fun readOneAnnouncements(web: WebView, target: NoticeEntity?): String {
+internal fun isSchoolIdentityPage(url: String?): Boolean =
+    url != null && com.toddvibeslop.tjinformationaggregation.school.web.SchoolWebPolicy.isAllowedNavigation(url) &&
+        java.net.URI(url).host.equals("iam.tongji.edu.cn", ignoreCase = true)
+
+internal suspend fun readOneAnnouncements(web: WebView, target: NoticeEntity?, silent: Boolean = false): String {
+    var identitySince = 0L
     val context = web.context.applicationContext
     val prefs = onePrefs(context)
     val db = NoticesDatabase.get(context)
@@ -72,6 +77,14 @@ internal suspend fun readOneAnnouncements(web: WebView, target: NoticeEntity?): 
     while (page <= 5) {
         delay(350)
         val url = web.url?.substringBefore('?')?.substringBefore('#')
+        // IAM can return to the workbench without interaction. Allow the redirect to finish first.
+        if (silent && isSchoolIdentityPage(url)) {
+            val elapsed = android.os.SystemClock.elapsedRealtime()
+            if (identitySince == 0L) identitySince = elapsed
+            if (web.progress == 100 && elapsed - identitySince >= 10000L) return "需要登录"
+            continue
+        }
+        identitySince = 0L
         if (!gotHome && !redirected && url?.startsWith("https://1.tongji.edu.cn/") == true && url != ONE_URL) {
             web.evaluateJavascript("""
                 if (location.origin === 'https://1.tongji.edu.cn') {
@@ -83,6 +96,7 @@ internal suspend fun readOneAnnouncements(web: WebView, target: NoticeEntity?): 
         }
         if (url != ONE_URL && url != ONE_LIST) continue
         val data = web.readPage() ?: continue
+        com.toddvibeslop.tjinformationaggregation.school.web.SchoolLoginStore(context).signedIn()
         val key = CanvasHtml.sha256("tongji_one:" + data.getString("account"))
         if (account.isNotEmpty() && account != key) return "学校账号已变化，请重新刷新"
         account = key

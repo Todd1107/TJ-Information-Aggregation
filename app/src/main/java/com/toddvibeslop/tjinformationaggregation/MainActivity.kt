@@ -311,6 +311,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                     canUndoTimetable = canUndoTimetable,
                     canUndoExams = canUndoExams,
                     onLogin = { webTask = WebPurpose.LOGIN },
+                    onVerifyLogin = { actions.onSchool(null) },
                     onImportTimetable = { webTask = WebPurpose.TIMETABLE },
                     onImportExam = { webTask = WebPurpose.EXAM },
                     onUndoTimetable = { viewModel.undo(com.toddvibeslop.tjinformationaggregation.school.model.ImportKind.TIMETABLE) },
@@ -325,7 +326,10 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                             oneSettings.edit().clear().apply()
                             account = null
                             oneStatus.last = 0L
-                            CookieManager.getInstance().removeAllCookies { webTask = WebPurpose.LOGIN }
+                            scope.launch {
+                                com.toddvibeslop.tjinformationaggregation.school.web.SchoolLoginStore(context).clear()
+                                CookieManager.getInstance().removeAllCookies { webTask = WebPurpose.LOGIN }
+                            }
                         }
                     },
                 )
@@ -333,7 +337,6 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
             SecondaryPage(visible = canvasSettingsOpen) {
                 CanvasSettingsPage(
                     state = noticesState,
-                    onConnect = { token, reuse -> noticesViewModel?.connect(token, reuse) },
                     onOpenSubscriptions = { subscriptionsOpen = true },
                     onSync = { noticesViewModel?.syncNow() },
                     onRemoveCredential = { noticesViewModel?.removeCredential() },
@@ -383,7 +386,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                 else -> Unit
             }
             SecondaryDestination(site, "校园服务") { link ->
-                SchoolWebScreen(WebPurpose.LOGIN, viewModel, onClose = { account = oneSettings.getString("account", null); oneStatus.last = oneSettings.getLong("last", 0L); site = null; original = null }, announcement = original, site = link)
+                SchoolWebScreen(WebPurpose.LOGIN, viewModel, onClose = { account = oneSettings.getString("account", null); oneStatus.last = oneSettings.getLong("last", 0L); oneStatus.status = ""; site = null; original = null }, announcement = original, site = link)
             }
             SecondaryDestination(webTask, "学校网页") { purpose ->
                 SchoolWebScreen(purpose, viewModel, onClose = { webTask = null })

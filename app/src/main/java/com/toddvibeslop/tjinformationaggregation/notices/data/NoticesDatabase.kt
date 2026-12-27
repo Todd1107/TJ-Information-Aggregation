@@ -206,6 +206,9 @@ interface NoticeDao {
         sourceId: String, accountKey: String, remoteId: String, completed: Boolean,
     ): Int
 
+    @Query("DELETE FROM assignments WHERE sourceId = :sourceId AND accountKey = :accountKey AND remoteId = :id")
+    suspend fun deleteAssignment(sourceId: String, accountKey: String, id: String)
+
     @Query("DELETE FROM assignments WHERE sourceId = :sourceId AND accountKey = :accountKey")
     suspend fun deleteAssignments(sourceId: String, accountKey: String): Int
 

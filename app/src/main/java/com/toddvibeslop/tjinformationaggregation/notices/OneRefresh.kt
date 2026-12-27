@@ -114,6 +114,7 @@ internal fun OneRefresh(actions: NoticeActions, showCard: Boolean) {
     if (showCard || !state.refresh || !visible) return
     val web = remember {
         WebView(context).apply {
+            importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
@@ -127,18 +128,7 @@ internal fun OneRefresh(actions: NoticeActions, showCard: Boolean) {
                         view.loadUrl(it)
                         return true
                     }
-                    if (request.url.host == "iam.tongji.edu.cn") {
-                        state.status = "需要登录"
-                        state.refresh = false
-                        return true
-                    }
                     return !SchoolWebPolicy.isAllowedNavigation(url)
-                }
-                override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                    if (android.net.Uri.parse(url).host == "iam.tongji.edu.cn") {
-                        state.status = "需要登录"
-                        state.refresh = false
-                    }
                 }
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                     if (request.isForMainFrame) {
@@ -150,6 +140,7 @@ internal fun OneRefresh(actions: NoticeActions, showCard: Boolean) {
             }
         }
     }
+    com.toddvibeslop.tjinformationaggregation.school.web.SchoolAutoLogin(web)
     AndroidView(factory = { web }, modifier = Modifier.size(1.dp))
     DisposableEffect(web) {
         onDispose {
@@ -162,13 +153,16 @@ internal fun OneRefresh(actions: NoticeActions, showCard: Boolean) {
         state.status = ""
         web.loadUrl(ONE_URL)
         state.status = try {
-            val result = withTimeout(20000) { readOneAnnouncements(web, null) }
+            val result = withTimeout(30000) { readOneAnnouncements(web, null, silent = true) }
+            withContext(Dispatchers.IO) { CookieManager.getInstance().flush() }
             state.last = prefs.getLong("last", 0L)
             actions.onUpdated()
             if (result.startsWith("已更新")) "" else result
         } catch (_: TimeoutCancellationException) {
-            state.retryOnReconnect = true
-            "页面加载超时，点此重试"
+            if (isSchoolIdentityPage(web.url)) "需要登录" else {
+                state.retryOnReconnect = true
+                "页面加载超时，点此重试"
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

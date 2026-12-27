@@ -34,6 +34,7 @@ internal fun SchoolManagementPage(
     canUndoTimetable: Boolean,
     canUndoExams: Boolean,
     onLogin: () -> Unit,
+    onVerifyLogin: () -> Unit,
     onImportTimetable: () -> Unit,
     onImportExam: () -> Unit,
     onUndoTimetable: () -> Unit,
@@ -82,10 +83,11 @@ internal fun SchoolManagementPage(
                 )
             }
         }
+        SchoolLoginSettings(onVerifyLogin)
         SettingsSection("课程平台") {
             ActionCard(
-                title = "Canvas 通知与令牌",
-                detail = "管理访问令牌和同步状态",
+                title = "Canvas 通知",
+                detail = "管理课程与日历订阅",
                 action = "管理",
                 onClick = onOpenCanvasSettings,
             )
@@ -96,7 +98,7 @@ internal fun SchoolManagementPage(
         }
         if (accountExpanded) {
             if (confirmSwitch) {
-                InfoCard("要切换网页账户吗？", "所有校内网页的共享登录状态都会清除，包括 Canvas 网页。原账户的课表和考试仍保存在本机。")
+                InfoCard("要切换网页账户吗？", "本机保存的自动登录账号、密码和校内网页的共享登录状态都会清除，包括 Canvas 网页。原账户的课表和考试仍保存在本机。")
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     HyperChip("取消") { confirmSwitch = false }
                     HyperChip("确认切换", action = ChipAction.Destructive) {

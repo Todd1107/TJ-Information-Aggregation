@@ -21,6 +21,8 @@ class NoticesViewModelTest {
     @get:Rule
     val mainDispatcher = MainDispatcherRule()
 
+    private val feeds = CanvasFeeds("calendar", emptyList(), 0)
+
     private class FakeRepository : NoticesRepository {
         override val accountKey = MutableStateFlow<String?>(null)
         override val notices = MutableStateFlow<List<NoticeEntity>>(emptyList())
@@ -40,13 +42,12 @@ class NoticesViewModelTest {
             initialized += 1
         }
 
-        override suspend fun connect(rawToken: String, reuseLegacy: Boolean?): CanvasSyncOutcome {
+        override suspend fun subscribe(feeds: CanvasFeeds): CanvasSyncOutcome {
             connectCalls += 1
             accountKey.value = "account"
             return connectOutcome
         }
 
-        override suspend fun subscribe(feeds: CanvasFeeds) = CanvasSyncOutcome(true, "已订阅")
         override suspend fun syncNow(): CanvasSyncOutcome {
             syncCalls += 1
             return syncOutcome
@@ -85,8 +86,8 @@ class NoticesViewModelTest {
         assertFalse(vm.state.value.loading)
         assertFalse(vm.state.value.connected)
 
-        vm.connect("token")
-        vm.connect("another-token")
+        vm.subscribe(feeds)
+        vm.subscribe(feeds)
         advanceUntilIdle()
         assertEquals(1, repo.connectCalls)
         assertTrue(vm.state.value.connected)
@@ -118,7 +119,7 @@ class NoticesViewModelTest {
         val repo = FakeRepository()
         val vm = NoticesViewModel(repo)
         advanceUntilIdle()
-        vm.connect("token")
+        vm.subscribe(feeds)
         advanceUntilIdle()
         assertTrue(vm.state.value.connected)
         vm.removeCredential()
@@ -142,10 +143,9 @@ class NoticesViewModelTest {
                 throw IllegalStateException("initialize failed")
             }
 
-            override suspend fun connect(rawToken: String, reuseLegacy: Boolean?): CanvasSyncOutcome =
+            override suspend fun subscribe(feeds: CanvasFeeds): CanvasSyncOutcome =
                 CanvasSyncOutcome(true, "已连接")
 
-            override suspend fun subscribe(feeds: CanvasFeeds) = CanvasSyncOutcome(true, "已订阅")
             override suspend fun syncNow(): CanvasSyncOutcome =
                 CanvasSyncOutcome(true, "同步完成")
 
@@ -175,11 +175,10 @@ class NoticesViewModelTest {
 
             override suspend fun initialize() {}
 
-            override suspend fun connect(rawToken: String, reuseLegacy: Boolean?): CanvasSyncOutcome {
+            override suspend fun subscribe(feeds: CanvasFeeds): CanvasSyncOutcome {
                 throw IllegalStateException("connect failed")
             }
 
-            override suspend fun subscribe(feeds: CanvasFeeds) = CanvasSyncOutcome(true, "已订阅")
             override suspend fun syncNow(): CanvasSyncOutcome {
                 throw IllegalStateException("sync failed")
             }
@@ -195,15 +194,15 @@ class NoticesViewModelTest {
             override suspend fun setAssignmentCompletion(assignment: AssignmentEntity, completed: Boolean) = false
         }
         val vm = NoticesViewModel(repo)
-        vm.connect("token")
+        vm.subscribe(feeds)
         advanceUntilIdle()
-        assertEquals("无法保存或验证访问令牌，请重试", vm.state.value.message)
+        assertEquals("订阅保存或同步失败，请重试", vm.state.value.message)
         assertFalse(vm.state.value.syncing)
         vm.syncNow()
         advanceUntilIdle()
         assertEquals("同步失败，请稍后重试", vm.state.value.message)
         vm.removeCredential()
         advanceUntilIdle()
-        assertEquals("移除访问令牌失败，请重试", vm.state.value.message)
+        assertEquals("移除订阅失败，请重试", vm.state.value.message)
     }
 }

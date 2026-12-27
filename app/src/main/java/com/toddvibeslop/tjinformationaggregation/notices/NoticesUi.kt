@@ -246,7 +246,7 @@ internal fun NoticesPage(
                 "连接后可查看课程公告和作业截止时间。",
             )
             HyperChip(
-                label = "连接 Canvas 订阅或令牌",
+                label = "连接 Canvas 订阅",
                 action = ChipAction.Primary,
                 click = onOpenCanvasSettings,
             )
@@ -255,9 +255,6 @@ internal fun NoticesPage(
             CanvasStatusCard(state, onSync, onOpenCanvasSettings)
             val sync = state.syncState
             sync?.lastSuccessAtEpochMs?.let { Text("上次更新 " + formatNoticeTime(it), style = fonts.footnote1, color = scheme.onSurfaceVariantSummary) }
-            if (sync?.lastErrorCategory?.startsWith("FEEDS") == true && state.message == null) {
-                Text(sync.lastErrorMessage.orEmpty(), color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
-            }
             state.message?.let { NoticeMessageCard(it, onDismissMessage) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HyperChip(
@@ -290,8 +287,8 @@ internal fun NoticesPage(
 }
 
 @Composable
-private fun CanvasStatusCard(state: NoticesUiState, onSync: () -> Unit, onUpdateToken: () -> Unit) {
-    val requiresReauth = state.syncState?.requiresReauth == true
+private fun CanvasStatusCard(state: NoticesUiState, onSync: () -> Unit, onOpenSettings: () -> Unit) {
+    val requiresReauth = state.syncState?.lastErrorCategory?.startsWith("FEEDS") != true
     val dotColor = when {
         requiresReauth -> Color(0xFFD14343)
         else -> Color(0xFF22A06B)
@@ -306,13 +303,13 @@ private fun CanvasStatusCard(state: NoticesUiState, onSync: () -> Unit, onUpdate
         Text("Canvas", color = scheme.onSurface, style = fonts.body1, fontWeight = FontWeight.Medium)
         Spacer(Modifier.width(8.dp))
         Text(
-            if (requiresReauth) "需要重新验证" else if (state.syncState?.lastErrorCategory?.startsWith("FEEDS") == true) "订阅 · 每 6 小时" else "已连接",
+            if (requiresReauth) "需要连接订阅" else "每 6 小时同步",
             color = scheme.onSurfaceVariantSummary,
             style = fonts.footnote1,
         )
         Spacer(Modifier.weight(1f))
         if (requiresReauth) {
-            HyperChip("更新令牌", action = ChipAction.Primary, click = onUpdateToken)
+            HyperChip("连接订阅", action = ChipAction.Primary, click = onOpenSettings)
         }
         Box(
             Modifier.size(44.dp).press(enabled = !state.syncing, click = onSync)
@@ -443,9 +440,17 @@ internal fun assignmentDeadlineLabel(dueAtEpochMs: Long?, nowEpochMs: Long): Str
     }
 }
 
-internal fun assignmentSubmissionLabel(assignment: AssignmentEntity): String? = when {
+internal fun assignmentSubmissionLabel(
+    assignment: AssignmentEntity,
+    nowEpochMs: Long = System.currentTimeMillis(),
+): String? = when {
     assignment.excused == true -> "已免交"
+    assignment.submissionState in setOf("graded", "pending_review", "submitted") &&
+        !assignment.completedByCanvas(nowEpochMs) -> "未提交"
     assignment.submittedAtEpochMs != null -> "已提交"
+    assignment.submissionState == "graded" -> "已评分"
+    assignment.submissionState == "pending_review" -> "待审核"
+    assignment.submissionState == "submitted" -> "已提交"
     assignment.submissionState == "unsubmitted" -> "未提交"
     assignment.submissionState == null -> "提交状态未知"
     else -> null
@@ -660,16 +665,19 @@ private fun AssignmentRow(
         if (completed) Color(0xFF22A06B) else Color(0xFFD14343)
     } else null
     val deadline = when {
-        due != null && assignment.submissionTypes == "date_only" -> formatNoticeTime(due).substringBefore(" ") + " 截止"
+        due != null && assignment.submissionTypes == "date_only" -> formatNoticeTime(due).substringBefore(" ") + " 截止 · 仅有日期"
         due != null -> "${formatNoticeTime(due)} 截止 · ${assignmentDeadlineLabel(due, nowEpochMs)}"
         assignment.lockAtEpochMs != null -> "未设截止时间 · 锁定 ${formatNoticeTime(assignment.lockAtEpochMs)}"
         else -> "未设截止时间"
     }
     val meta = buildList {
-        if (history) add(if (assignment.locallyCompleted) "本机已完成" else if (completed) "已完成" else if (assignment.submissionState == null) "已截止 · 提交状态未知" else "超时未交")
+        add(when {
+            assignment.locallyCompleted -> "本机已完成"
+            history && !completed && assignment.submissionState == "unsubmitted" -> "超时未交"
+            else -> assignmentSubmissionLabel(assignment, nowEpochMs) ?: "提交状态未知"
+        })
         add(assignment.courseName)
         formatPoints(assignment.pointsPossible)?.let { add(it) }
-        if (!history) assignmentSubmissionLabel(assignment)?.let { add(it) }
     }.joinToString(" · ")
     val description = buildString {
         if (history) append(if (completed) "已完成，" else if (assignment.submissionState == null) "已截止，提交状态未知，" else "超时未交，")
@@ -737,7 +745,7 @@ internal fun AssignmentDetailPage(
         val due = assignment.dueAtEpochMs
         Text(
             if (due != null && assignment.submissionTypes == "date_only") {
-                formatNoticeTime(due).substringBefore(" ") + " 截止"
+                formatNoticeTime(due).substringBefore(" ") + " 截止 · 日历未提供具体时间"
             } else if (due != null) {
                 "${formatNoticeTime(due)} 截止 · ${assignmentDeadlineLabel(due, now)}"
             } else {
@@ -767,7 +775,7 @@ internal fun AssignmentDetailPage(
         }
         val meta = buildList {
             formatPoints(assignment.pointsPossible)?.let { add(it) }
-            assignmentSubmissionLabel(assignment)?.let { add("提交状态：$it") }
+            assignmentSubmissionLabel(assignment, now)?.let { add("提交状态：$it") }
             if (assignment.omitFromFinalGrade) add("不计入总评")
             if (assignment.submissionTypes != "date_only") submissionTypeLabels(assignment.submissionTypes).takeIf { it.isNotBlank() }?.let { add(it) }
         }

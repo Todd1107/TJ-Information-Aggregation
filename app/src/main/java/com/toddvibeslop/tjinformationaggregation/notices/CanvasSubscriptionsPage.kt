@@ -47,7 +47,7 @@ internal fun CanvasSubscriptionsPage(onClose: () -> Unit, onSubscribe: (CanvasFe
     var finishedPage by remember { mutableIntStateOf(0) }
     val web = remember {
         WebView(context).apply {
-            importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_YES
+            importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
@@ -78,6 +78,7 @@ internal fun CanvasSubscriptionsPage(onClose: () -> Unit, onSubscribe: (CanvasFe
             loadUrl("${CanvasUrlPolicy.ORIGIN}/calendar")
         }
     }
+    com.toddvibeslop.tjinformationaggregation.school.web.SchoolAutoLogin(web)
     LaunchedEffect(finishedPage) {
         if (finishedPage > 0) withContext(Dispatchers.IO) { CookieManager.getInstance().flush() }
     }
@@ -105,11 +106,11 @@ internal fun CanvasSubscriptionsPage(onClose: () -> Unit, onSubscribe: (CanvasFe
                                 val feeds = runCatching { Json.decodeFromString<CanvasFeeds>(raw).also { it.validate() } }.getOrNull()
                                 if (feeds == null) status = "订阅地址校验失败"
                                 else {
+                                    com.toddvibeslop.tjinformationaggregation.school.web.SchoolLoginStore(context).signedIn()
                                     preview = feeds
                                     val before = previous?.courses.orEmpty().map { it.courseId }.toSet()
                                     val after = feeds.courses.map { it.courseId }.toSet()
                                     status = "公告 ${after.size}/${feeds.total} 门 · 新增 ${(after - before).size} · 未发现 ${(before - after).size}"
-                                    if (feeds.missingNames.isNotEmpty()) status += "\n" + feeds.missingNames.joinToString("、")
                                 }
                             }
                         }

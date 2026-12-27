@@ -261,10 +261,10 @@ class CanvasApiClient(
         val response = try {
             transport.get(
                 url,
-                mapOf(
-                    "Authorization" to "Bearer $token",
-                    "Accept" to "application/json+canvas-string-ids",
-                ),
+                buildMap {
+                    if (token.isNotEmpty()) put("Authorization", "Bearer $token")
+                    put("Accept", "application/json+canvas-string-ids")
+                },
             )
         } catch (cancelled: CancellationException) {
             throw cancelled
