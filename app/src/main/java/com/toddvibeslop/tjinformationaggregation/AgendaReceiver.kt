@@ -1,0 +1,131 @@
+package com.toddvibeslop.tjinformationaggregation
+
+import android.app.*
+import android.appwidget.AppWidgetManager
+import android.content.*
+import android.os.Build
+import com.toddvibeslop.tjinformationaggregation.notices.Reminders
+import com.toddvibeslop.tjinformationaggregation.school.data.RoomSchoolRepository
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.time.LocalDate
+import java.time.LocalTime
+
+internal data class AgendaItem(val entry: ScheduleEntry, val date: LocalDate, val start: Long, val end: Long)
+
+internal fun ScheduleDisplay.timeline(): List<AgendaItem> = entries.flatMap { entry ->
+    entry.weeks.map { week ->
+        val date = firstMonday.plusWeeks(week - 1L).plusDays(entry.day - 1L)
+        fun clock(value: String) = date.atTime(LocalTime.parse(value)).atZone(campusZone).toInstant().toEpochMilli()
+        AgendaItem(entry, date, clock(entry.time.substringBefore(" – ")), clock(entry.time.substringAfter(" – ")))
+    }
+}.sortedBy { it.start }
+
+internal fun AgendaItem.alertTime(minutes: Int) = start - minutes * 60_000L
+internal fun AgendaItem.alertKey(account: String) = "class/$account/$start/${entry.id}"
+
+internal fun scheduleIntent(context: Context) = PendingIntent.getActivity(context, 51,
+    Intent(context, MainActivity::class.java).setAction("juji.schedule")
+        .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+internal fun coursePrefs(context: Context) = context.getSharedPreferences("lesson_alerts", Context.MODE_PRIVATE)
+
+internal fun AlarmManager.precise() = Build.VERSION.SDK_INT < 31 || canScheduleExactAlarms()
+
+class AgendaReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val pending = goAsync()
+        scope.launch {
+            try { refresh(context) } finally { pending.finish() }
+        }
+    }
+
+    companion object {
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val lock = Mutex()
+
+        fun enqueue(context: Context) {
+            val app = context.applicationContext
+            scope.launch { refresh(app) }
+        }
+
+        suspend fun refresh(context: Context) = withContext(Dispatchers.IO) {
+            lock.withLock {
+                try { rebuild(context.applicationContext) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { android.util.Log.w("Agenda", "Unable to refresh local agenda") }
+            }
+        }
+
+        private suspend fun rebuild(context: Context) {
+            val alarm = context.getSystemService(AlarmManager::class.java)
+            val pending = PendingIntent.getBroadcast(context, 51, Intent(context, AgendaReceiver::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val prefs = coursePrefs(context)
+            val enabled = prefs.getBoolean("enabled", false) && Reminders.allowed(context)
+            val widgets = widgetIds(context, AppWidgetManager.getInstance(context))
+            val manager = context.getSystemService(NotificationManager::class.java)
+            if (!enabled) manager.cancelAllClasses()
+            if (!enabled && widgets.isEmpty()) {
+                alarm.cancel(pending)
+                return
+            }
+            val school = RoomSchoolRepository(context)
+            val owner = school.accountKey.value
+            val today = LocalDate.now(campusZone)
+            val base = school.currentTimetable()?.let { realScheduleDisplay(it, today) } ?: calendarScheduleDisplay(today)
+            val items = base.adjusted(planStore(context, owner).changes()).timeline()
+            val now = System.currentTimeMillis()
+            var next = Long.MAX_VALUE
+            if (enabled) {
+                val lead = prefs.getInt("lead", 15)
+                val active = mutableSetOf<String>()
+                val sent = prefs.getStringSet("sent", emptySet()).orEmpty()
+                val channel = "lessons"
+                manager.createNotificationChannel(NotificationChannel(channel, "上课提醒", NotificationManager.IMPORTANCE_HIGH))
+                for (item in items) {
+                    if (item.start <= now) continue
+                    val target = item.alertTime(lead)
+                    if (target > now) {
+                        next = minOf(next, target)
+                        continue
+                    }
+                    val tag = item.alertKey(owner)
+                    if (active.add(tag) && tag !in sent) {
+                        val entry = item.entry
+                        val body = listOf(entry.time, entry.room).filter { it.isNotBlank() }.joinToString(" · ")
+                        val note = Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_reminder)
+                            .setContentTitle("即将开始 · ${entry.title}").setContentText(body)
+                            .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(scheduleIntent(context))
+                            .setAutoCancel(true).setTimeoutAfter(item.start-now).build()
+                        manager.notify(tag, 51, note)
+                    }
+                }
+                manager.cancelAllClasses(active)
+                prefs.edit().putStringSet("sent", active).apply()
+            }
+            if (widgets.isNotEmpty()) {
+                next = minOf(next, today.plusDays(1).atStartOfDay(campusZone).toInstant().toEpochMilli())
+                items.forEach {
+                    if (it.start > now) next = minOf(next, it.start)
+                    if (it.end > now) next = minOf(next, it.end)
+                }
+            }
+            if (next == Long.MAX_VALUE) alarm.cancel(pending)
+            else {
+                val scheduled = enabled && alarm.precise() && runCatching {
+                    alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending)
+                }.isSuccess
+                if (!scheduled) alarm.setAndAllowWhileIdle(if (enabled) AlarmManager.RTC_WAKEUP else AlarmManager.RTC, next, pending)
+            }
+            if (widgets.isNotEmpty()) renderWidgets(context, widgets, items, now, today)
+        }
+
+        private fun NotificationManager.cancelAllClasses(keep: Set<String> = emptySet()) {
+            activeNotifications.filter { it.id == 51 && it.tag?.startsWith("class/") == true && it.tag !in keep }
+                .forEach { cancel(it.tag, it.id) }
+        }
+    }
+}

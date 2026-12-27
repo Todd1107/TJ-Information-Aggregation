@@ -59,6 +59,7 @@ internal fun CalendarSettings(imported: Boolean, onImported: () -> Unit, onClose
         }
     }
     SecondaryScreen("课程设置", onClose, horizontal = 16.dp) {
+        PlanSettings()
         Text("校历导入", color = scheme.onSurface, style = fonts.title3)
         Text(if (imported) "已启用 · 第 1 周从 ${TongjiSchoolConfig.FIRST_MONDAY} 开始，共 ${TongjiSchoolConfig.TOTAL_WEEKS} 周"
             else "选择同济大学 2026—2027 学年第一学期校历原版 PDF，启用实际学期日期和周次。",

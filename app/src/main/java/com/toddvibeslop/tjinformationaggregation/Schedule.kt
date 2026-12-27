@@ -1,6 +1,8 @@
 package com.toddvibeslop.tjinformationaggregation
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.ui.geometry.CornerRadius
@@ -126,6 +128,7 @@ internal fun Schedule(
     choose: (ScheduleOccurrence) -> Unit,
 ) {
     var selectedDay by rememberSaveable { mutableIntStateOf(today.dayOfWeek.value) }
+    val edit = LocalEdit.current
     val daily = courseView == CourseView.Day
     val layout = windowLayout
     val gutter = if (layout.tablet) 52.dp else 34.dp
@@ -141,7 +144,7 @@ internal fun Schedule(
         val examWeek = week in display.examWeeks
         val weekExams = display.examsByWeek[week].orEmpty()
         val scroll = rememberScrollState()
-        if (examWeek) {
+        if (examWeek && dayEntries.isEmpty()) {
             Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = foot + 8.dp)) {
                 ExamAgenda(weekExams)
             }
@@ -169,7 +172,7 @@ internal fun Schedule(
                             .padding(vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Text("周${weekdays[day]}", fontSize = if (layout.tablet) 13.sp else 11.sp, color = ink)
+                        Text((display.dayLabel(date)?.let { "$it " } ?: "") + "周${weekdays[day]}", fontSize = if (layout.tablet) 13.sp else 11.sp, color = ink)
                         Text(
                             if (date.dayOfMonth == 1) "${date.monthValue}/1" else date.dayOfMonth.toString(),
                             fontSize = 14.sp,
@@ -193,7 +196,11 @@ internal fun Schedule(
                     (maxHeight - foot - WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()) / display.periods.size,
                     46.dp * LocalDensity.current.fontScale.coerceAtLeast(1f),
                 )
-                val grid = unit * display.periods.size
+                val axis = remember(dayEntries, display.periods) {
+                    val all = dayEntries.values.flatten()
+                    if (all.any { it.personal }) MinuteAxis(display.periods, all) else null
+                }
+                val grid = unit * (axis?.let { it.offset(it.limit) } ?: display.periods.size.toFloat())
                 val dayWidth = (maxWidth - gutter) / 7
                 Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(bottom = foot)) {
                     if (weekExams.isNotEmpty()) ExamAgenda(weekExams)
@@ -206,9 +213,10 @@ internal fun Schedule(
                             val width = (size.width - left).coerceAtLeast(0f)
                             val radius = CornerRadius(5.dp.toPx())
                             repeat(display.periods.size) { index ->
+                                val y = axis?.let { it.offset(it.starts[index]) } ?: index.toFloat()
                                 drawRoundRect(
                                     rowInk.copy(alpha = if ((index / 4) % 2 == 0) .018f else .035f),
-                                    topLeft = Offset(left, index * band + inset),
+                                    topLeft = Offset(left, y * band + inset),
                                     size = Size(width, band - inset * 2),
                                     cornerRadius = radius,
                                 )
@@ -232,35 +240,70 @@ internal fun Schedule(
                                 }
                             }
                         }
-                        Column(Modifier.width(gutter)) {
-                            labels.forEach { label ->
-                                Text(label, Modifier.fillMaxWidth().height(unit).wrapContentHeight(),
+                        Box(Modifier.width(gutter).height(grid)) {
+                            if (axis != null) {
+                                for (minute in 60..1380 step 60) {
+                                    if (minute < axis.origin + 8 || minute > axis.limit - 8 ||
+                                        axis.starts.indices.any { minute in (axis.starts[it]-8)..(axis.ends[it]+8) }) continue
+                                    Text(minuteClock(minute), Modifier.width(gutter)
+                                        .offset(y = unit * axis.offset(minute) - 7.dp), fontSize = 10.sp,
+                                        color = timeColor, textAlign = TextAlign.Center)
+                                }
+                            }
+                            labels.forEachIndexed { index, label ->
+                                val y = axis?.let { it.offset(it.starts[index]) } ?: index.toFloat()
+                                Text(label, Modifier.fillMaxWidth().offset(y = unit * y).height(unit).wrapContentHeight(),
                                     fontSize = if (layout.tablet) 11.sp else 9.sp, lineHeight = 12.sp, textAlign = TextAlign.Center)
                             }
                         }
                         Row(Modifier.fillMaxWidth().padding(start = gutter)) {
                             for (day in 1..7) {
                                 val entries = dayEntries[day].orEmpty()
-                                val blocks = remember(entries) { dayBlocks(entries) }
-                                Box(Modifier.weight(1f).height(grid)) {
+                                val blocks = remember(entries, axis) { if (axis != null) minuteBlocks(entries) else dayBlocks(entries) }
+                                Box(Modifier.weight(1f).height(grid).pointerInput(monday, day, unit, axis) {
+                                    detectTapGestures(onLongPress = { pos ->
+                                        val fraction = pos.y / unit.toPx()
+                                        val date = monday.plusDays(day-1L)
+                                        if (axis != null) {
+                                            val start = axis.at(fraction)
+                                            edit(personal(date).copy(startTime = minuteClock(start),
+                                                endTime = minuteClock(minOf(1439, start+45))))
+                                        } else {
+                                            val slot = fraction.toInt() + 1
+                                            if (slot in 1..display.periods.size) edit(personal(date, slot))
+                                        }
+                                    })
+                                }) {
                                     blocks.forEach { block ->
                                         val lesson = block.entry
                                         val laneCount = block.lanes
                                         val laneWidth = dayWidth / laneCount
                                         val lane = block.lane
+                                        val top = axis?.offset(lesson.startMinute) ?: (lesson.first - 1).toFloat()
+                                        val span = axis?.span(lesson) ?: (lesson.last - lesson.first + 1).toFloat()
                                         LessonTile(
                                             lesson = lesson,
                                             tileWidth = laneWidth,
-                                            unit = unit,
+                                            height = unit * span,
                                             conflicting = laneCount > 1,
                                             active = activeLesson == lesson.id,
                                             modifier = Modifier.fillMaxWidth(1f / laneCount)
-                                                .offset(x = laneWidth * lane, y = unit * (lesson.first - 1)),
+                                                .offset(x = laneWidth * lane, y = unit * top),
                                             click = {
                                                 choose(ScheduleOccurrence(lesson, week, monday.plusDays(day - 1L)))
                                             },
                                         )
                                     }
+                                }
+                            }
+                        }
+                    }
+                    if (axis != null) {
+                        dayEntries.toSortedMap().forEach { (day, entries) ->
+                            entries.filter { it.personal }.sortedBy { it.startMinute }.forEach { entry ->
+                                val date = monday.plusDays(day-1L)
+                                ActionCard(entry.title, "周${weekdays[day-1]} · ${entry.time}  ${entry.room}") {
+                                    choose(ScheduleOccurrence(entry, week, date))
                                 }
                             }
                         }
@@ -290,7 +333,7 @@ private fun assignLanes(entries: List<ScheduleEntry>): Map<String, Int> {
 @Composable
 private fun LessonTile(
     lesson: ScheduleEntry,
-    unit: Dp,
+    height: Dp,
     tileWidth: Dp,
     conflicting: Boolean,
     active: Boolean,
@@ -301,26 +344,26 @@ private fun LessonTile(
     val night = isSystemInDarkTheme()
     val ink = Color(if (night) light else dark)
     val fill = lerp(Color(if (night) dark else light), scheme.surfaceContainer, if (night) .16f else .08f)
-    val description = "周${weekdays[lesson.day - 1]}，第${lesson.first}到${lesson.last}节，${lesson.title}，${lesson.room}" +
+    val description = "周${weekdays[lesson.day - 1]}，${lesson.time}，${lesson.title}，${lesson.room}" +
         if (conflicting) "，时间冲突" else ""
     Box(
-        modifier.height(unit * (lesson.last - lesson.first + 1))
-            .padding(1.5.dp).press(click = click).clip(RoundedCornerShape(11.dp)).background(fill)
+        modifier.height(height.coerceAtLeast(1.dp))
+            .padding(horizontal = 1.5.dp, vertical = if (height > 14.dp) 1.dp else 0.dp).press(click = click).clip(RoundedCornerShape(11.dp)).background(fill)
             .then(if (active) Modifier.border(1.5.dp, ink.copy(alpha = .6f), RoundedCornerShape(11.dp)) else Modifier)
             .semantics { contentDescription = description },
     ) {
         val roomy = tileWidth >= 82.dp
-        val short = lesson.first == lesson.last && roomy
+        val short = height < 32.dp || (height < 60.dp && roomy)
         val size = ((tileWidth.value - 7f) / 3f).coerceIn(8f, if (short) 13f else if (roomy) 15f else 13f) / LocalDensity.current.fontScale.coerceAtLeast(1f)
         Box(Modifier.align(Alignment.TopCenter).padding(horizontal = 7.dp).offset(y = 2.dp)
             .height(2.dp).fillMaxWidth().background(ink.copy(alpha = .40f), CircleShape))
         Column(
-            Modifier.padding(horizontal = 2.dp, vertical = if (short) 5.dp else 7.dp).fillMaxSize(),
+            Modifier.padding(horizontal = 2.dp, vertical = if (height < 30.dp) 1.dp else if (short) 5.dp else 7.dp).fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Text(
-                if (!roomy && lesson.title.length == 4) lesson.title.chunked(2).joinToString("\n") else lesson.title,
+                if (!short && !roomy && lesson.title.length == 4) lesson.title.chunked(2).joinToString("\n") else lesson.title,
                 color = ink,
                 fontSize = size.sp,
                 lineHeight = (size * 1.2f).sp,
@@ -329,14 +372,14 @@ private fun LessonTile(
                 maxLines = if (short) 1 else if (roomy) 2 else 4, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
             Text(
-                if (roomy) lesson.room else lesson.room.replace(" ", "\n"),
+                if (lesson.personal) (if (height >= 74.dp) lesson.time.replace(" – ", "\n") else lesson.time.take(5)) else if (roomy) lesson.room else lesson.room.replace(" ", "\n"),
                 color = ink.copy(alpha = .88f),
                 fontSize = (size * .88f).sp,
                 lineHeight = (size * 1.1f).sp,
                 textAlign = TextAlign.Center,
                 maxLines = if (short) 1 else 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
-            if (roomy && !short && !conflicting && lesson.teacher.isNotBlank() && unit * (lesson.last - lesson.first + 1) >= 100.dp) {
+            if (roomy && !short && !conflicting && lesson.teacher.isNotBlank() && height >= 100.dp) {
                 Text(lesson.teacher, color = ink.copy(alpha = .8f), fontSize = 12.sp, maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
@@ -351,6 +394,7 @@ private fun LessonTile(
 internal fun LessonSheet(
     item: ScheduleOccurrence,
     closing: Boolean,
+    editable: Boolean,
     close: () -> Unit,
     finished: () -> Unit,
 ) {
@@ -362,12 +406,13 @@ internal fun LessonSheet(
         onDismissRequest = close,
         onDismissFinished = finished,
     ) {
-        LessonDetails(item, close)
+        LessonDetails(item, close, editable)
     }
 }
 
 @Composable
-internal fun LessonDetails(item: ScheduleOccurrence, close: () -> Unit) {
+internal fun LessonDetails(item: ScheduleOccurrence, close: () -> Unit, editable: Boolean) {
+    val edit = LocalEdit.current
     val lesson = item.entry
     val date = item.date
     Column(
@@ -395,13 +440,15 @@ internal fun LessonDetails(item: ScheduleOccurrence, close: () -> Unit) {
             Modifier.fillMaxWidth().background(scheme.surfaceContainer, miuixShape(24.dp))
                 .padding(horizontal = 20.dp, vertical = 8.dp),
         ) {
-            listOf(
-                "节次" to "第 ${lesson.first}–${lesson.last} 节",
-                "时间" to lesson.time,
-                "地点" to lesson.room.ifBlank { "待通知" },
-                "教师" to lesson.teacher.ifBlank { "待通知" },
-                "周次" to lesson.recurrence,
-            ).forEachIndexed { i, (label, value) ->
+            buildList {
+                if (!lesson.personal) add("节次" to "第 ${lesson.first}–${lesson.last} 节")
+                add("时间" to lesson.time)
+                add("地点" to lesson.room.ifBlank { if (lesson.personal) "未设置" else "待通知" })
+                if (!lesson.personal) {
+                    add("教师" to lesson.teacher.ifBlank { "待通知" })
+                    add("周次" to lesson.recurrence)
+                }
+            }.forEachIndexed { i, (label, value) ->
                 if (i > 0) Spacer(Modifier.fillMaxWidth().height(.5.dp).background(scheme.onSurface.copy(.07f)))
                 Row(
                     Modifier.fillMaxWidth().heightIn(min = 50.dp),
@@ -428,11 +475,17 @@ internal fun LessonDetails(item: ScheduleOccurrence, close: () -> Unit) {
             )
         }
         Text(
-            "来源：同济大学教务网页导入",
+            lesson.adjustment?.let { if (it.kind == ChangeKind.Personal) "个人日程" else "本地调整 · 原定 ${it.date}" }
+                ?: "来源：同济大学教务网页导入",
             Modifier.padding(start = 8.dp, top = 12.dp),
             color = scheme.onSurfaceVariantSummary,
             style = fonts.footnote1,
         )
+        if (editable) HyperChip(if (lesson.adjustment?.kind == ChangeKind.Personal) "编辑日程" else "调整本次课程",
+            Modifier.fillMaxWidth().padding(top = 16.dp), ChipAction.Primary) {
+            close()
+            edit(item.draft())
+        }
     }
 }
 
@@ -486,7 +539,7 @@ private fun DayAgenda(
             Text("当天没有课程", color = scheme.onSurfaceVariantSummary, style = fonts.body2)
         }
         val dark = isSystemInDarkTheme()
-        val ordered = remember(lessons) { lessons.sortedWith(compareBy({ it.first }, { it.last }, { it.title })) }
+        val ordered = remember(lessons) { lessons.sortedWith(compareBy({ it.startMinute }, { it.endMinute }, { it.title })) }
         ordered.forEach { lesson ->
             val (light, deep) = paletteFor(lesson.colorSeed)
             val ink = Color(if (dark) light else deep)
@@ -533,7 +586,7 @@ internal data class OverviewBlock(
  * Overlapping meetings get independent lanes inside the day column.
  */
 internal fun overviewBlocks(entries: List<ScheduleEntry>): List<OverviewBlock> {
-    val merged = entries.groupBy { listOf(it.title, it.colorSeed.toString(), it.day.toString(), it.first.toString(), it.last.toString()) }
+    val merged = entries.groupBy { listOf(it.title, it.colorSeed, it.day.toString(), it.first.toString(), it.last.toString()) }
         .values
         .map { sameMeeting ->
             val first = sameMeeting.first()
@@ -569,7 +622,7 @@ internal fun dayBlocks(dayEntries: List<ScheduleEntry>): List<OverviewBlock> {
 internal fun ScheduleOverview(display: ScheduleDisplay, choose: (ScheduleOccurrence) -> Unit) {
     val layout = windowLayout
     val gutterWidth = if (layout.tablet) 52.dp else 34.dp
-    val blocks = remember(display.entries) { overviewBlocks(display.entries) }
+    val blocks = remember(display.entries) { overviewBlocks(display.entries.filterNot { it.personal }) }
     val dark = isSystemInDarkTheme()
     Column(Modifier.fillMaxSize().statusBarsPadding().padding(top = 56.dp, start = 6.dp, end = 6.dp)) {
         Row(Modifier.fillMaxWidth().height(38.dp), verticalAlignment = Alignment.CenterVertically) {

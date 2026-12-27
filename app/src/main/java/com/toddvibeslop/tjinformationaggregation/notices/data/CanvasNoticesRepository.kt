@@ -162,6 +162,7 @@ class CanvasNoticesRepository(
                 cooldownUntilEpochMs = null,
             ))
         }
+        if (anySuccess) com.toddvibeslop.tjinformationaggregation.AgendaReceiver.enqueue(context)
         if (anySuccess) Reminders.refresh(context, key, previous.lastSuccessAtEpochMs == null)
         return CanvasSyncOutcome(anySuccess, report)
     }
@@ -180,6 +181,7 @@ class CanvasNoticesRepository(
         CanvasFeedJob.cancel(context)
         credentialStore.clear()
         _accountKey.value = null
+        com.toddvibeslop.tjinformationaggregation.AgendaReceiver.enqueue(context)
     }
 
     override suspend fun markRead(remoteId: String, read: Boolean) {

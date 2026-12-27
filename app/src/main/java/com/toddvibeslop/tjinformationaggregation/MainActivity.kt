@@ -190,7 +190,18 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                 isAppearanceLightStatusBars = !darkTheme
             }
         }
-        val today = remember { LocalDate.now() }
+        val today by produceState(LocalDate.now(campusZone)) {
+            while (true) {
+                value = LocalDate.now(campusZone)
+                kotlinx.coroutines.delay(60_000)
+            }
+        }
+        val owner by viewModel.planAccount.collectAsState()
+        val store = remember(owner) { planStore(context, owner) }
+        var changes by remember(store) { mutableStateOf(store.changes()) }
+        var editing by rememberSaveable(owner, stateSaver = editSaver) { mutableStateOf<Change?>(null) }
+        var widgetOpen by rememberSaveable { mutableStateOf(false) }
+        var updateOpen by rememberSaveable { mutableStateOf(false) }
         val calendarPrefs = remember(context) { calendarPreferences(context) }
         var hasCalendar by remember { mutableStateOf(calendarPrefs.getBoolean("tongji_2026_1", false)) }
         var profileRoute by rememberSaveable { mutableStateOf<ProfileRoute?>(null) }
@@ -259,13 +270,29 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                 )
             }
         }
-        val display = (schedule as? ScheduleStartup.Ready)?.display
+        val loadedPlan = (schedule as? ScheduleStartup.Ready)?.display
+        val basePlan = remember(loadedPlan, today) { loadedPlan ?: calendarScheduleDisplay(today) }
+        val plan = remember(basePlan, changes) { basePlan.adjusted(changes) }
+        val display = plan.takeIf { loadedPlan != null || changes.isNotEmpty() }
+        LaunchedEffect(snapshots, changes, owner, noticesState.assignments) {
+            if (snapshots != null) AgendaReceiver.refresh(context)
+        }
         ReportDrawnWhen { schedule is ScheduleStartup.Ready }
         var subscriptionsOpen by remember { mutableStateOf(false) }
         var webTask by remember { mutableStateOf<WebPurpose?>(null) }
+        LaunchedEffect(destination) {
+            if (destination?.action in listOf("juji.schedule", "juji.tasks")) {
+                widgetOpen = false
+                updateOpen = false
+                settingsOpen = false
+                profileRoute = null
+                selectedNoticeId = null
+                selectedAssignmentId = null
+            }
+        }
         val split = windowLayout.rail
         val captureBackdrop = !((!split && (manageOpen || schoolOpen || selectedNoticeId != null || selectedAssignmentId != null)) ||
-            canvasSettingsOpen || settingsOpen || site != null || webTask != null ||
+            editing != null || widgetOpen || updateOpen || canvasSettingsOpen || settingsOpen || site != null || webTask != null ||
             importState !is ImportState.Idle)
         val oneStatus = remember { OneStatus().apply { last = oneSettings.getLong("last", 0L) } }
         val actions = NoticeActions(schoolNotices.orEmpty(), flags, channel, captureBackdrop, oneStatus,
@@ -278,7 +305,8 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                 updateMessages(context, flags, items, action)
             }
         })
-        CompositionLocalProvider(LocalNoticeActions provides actions) {
+        CompositionLocalProvider(LocalNoticeActions provides actions, LocalPlan provides plan,
+            LocalOriginal provides basePlan, LocalEdit provides { change -> editing = change }) {
         Box(Modifier.fillMaxSize().background(scheme.background)) {
             if (schedule is ScheduleStartup.Ready) OneRefresh(actions, showCard = false)
             val profilePane: @Composable () -> Unit = {
@@ -348,6 +376,10 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                 onOpenExam = { if (profileRoute == null) webTask = WebPurpose.EXAM },
                 onOpenSchool = { profileRoute = ProfileRoute.School },
                 onManage = { noticesRequested = true; profileRoute = ProfileRoute.Notifications },
+                fromWidget = destination?.takeIf { it.action == "juji.schedule" },
+                onHandled = consume,
+                onWidgets = { widgetOpen = true },
+                onUpdate = { updateOpen = true },
                 onOpenSettings = { settingsOpen = true },
                 noticesState = noticesState,
                 deviceNotices = deviceNotices,
@@ -393,6 +425,15 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                     calendarPrefs.edit().putBoolean("tongji_2026_1", true).apply()
                     hasCalendar = true
                 }, onClose = { settingsOpen = false })
+            }
+            SecondaryPage(visible = widgetOpen) { WidgetPage(plan) { widgetOpen = false } }
+            SecondaryPage(visible = updateOpen) { UpdatePage { updateOpen = false } }
+            SecondaryDestination(editing, "课程调整") { draft ->
+                EditPlan(plan, draft, { editing = null }) { next ->
+                    store.saveChanges(next)
+                    changes = next
+                    editing = null
+                }
             }
             if (!split) noticePane()
             when (val state = importState) {
@@ -494,6 +535,10 @@ private fun CampusContent(
     onOpenExam: () -> Unit,
     onOpenSchool: () -> Unit,
     onManage: () -> Unit,
+    fromWidget: android.content.Intent?,
+    onHandled: () -> Unit,
+    onWidgets: () -> Unit,
+    onUpdate: () -> Unit,
     onOpenSettings: () -> Unit,
     noticesState: NoticesUiState,
     deviceNotices: List<com.toddvibeslop.tjinformationaggregation.notices.data.NoticeEntity>,
@@ -514,8 +559,16 @@ private fun CampusContent(
         rememberPagerState(initialPage = (display?.homeWeek ?: 1) - 1) { display?.totalWeeks ?: 1 }
     }
     var courseView by rememberSaveable { mutableStateOf(CourseView.Week) }
+    LaunchedEffect(fromWidget, loading) {
+        if (!loading && fromWidget != null) {
+            pager.scrollToPage(0)
+            courseView = CourseView.Week
+            weeks.scrollToPage((display?.homeWeek ?: 1) - 1)
+            onHandled()
+        }
+    }
     val layout = windowLayout
-    var selected by remember(display?.key) { mutableStateOf<ScheduleOccurrence?>(null) }
+    var selected by remember(display) { mutableStateOf<ScheduleOccurrence?>(null) }
     var dismissing by remember { mutableStateOf(false) }
     val blur by animateDpAsState(if (!layout.tablet && selected != null && !dismissing) 12.dp else 0.dp, Motion.settle())
     val layer = rememberGraphicsLayer()
@@ -588,7 +641,7 @@ private fun CampusContent(
                             menu = HeaderMenu.Directory
                         }
                     }
-                    Section.Profile -> ProfilePage(compact, onOpenSchool = onOpenSchool, onManage = onManage, inline = pane != null)
+                    Section.Profile -> ProfilePage(compact, onWidgets, onUpdate, onOpenSchool = onOpenSchool, onManage = onManage, inline = pane != null)
                 }
                 if (section == Section.Schedule) CampusHeader(
                     section, compact, weeks, menu != null,
@@ -616,7 +669,7 @@ private fun CampusContent(
                         Spacer(Modifier.width(1.dp).fillMaxHeight().background(scheme.onSurface.copy(alpha = .10f)))
                         Box(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                             (current ?: last)?.let { item ->
-                                key(item.entry.id) { LessonDetails(item) { selected = null } }
+                                key(item.entry.id) { LessonDetails(item, { selected = null }, editable = courseView != CourseView.Overview) }
                             }
                         }
                     }
@@ -660,7 +713,7 @@ private fun CampusContent(
         }
     }
     if (!layout.tablet) selected?.let { item ->
-        LessonSheet(item, dismissing, close = { dismissing = true }) {
+        LessonSheet(item, dismissing, courseView != CourseView.Overview, close = { dismissing = true }) {
             selected = null
             dismissing = false
         }

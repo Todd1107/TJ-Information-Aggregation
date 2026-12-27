@@ -19,6 +19,9 @@ internal data class ScheduleEntry(
     val time: String,
     val colorSeed: String,
     val note: String? = null,
+    val adjustment: Change? = null,
+    val originalId: String? = null,
+    val originalDate: String? = null,
 ) {
     val recurrence: String get() = WeeksParser.format(weeks)
 }
@@ -38,6 +41,7 @@ internal data class ScheduleDisplay(
     val badge: String,
     val periods: List<Pair<String, String>>,
     val entries: List<ScheduleEntry>,
+    val changes: List<Change> = emptyList(),
     val examWeeks: IntRange = IntRange.EMPTY,
     val examsByWeek: Map<Int, List<Exam>> = emptyMap(),
 ) {

@@ -25,12 +25,22 @@ internal fun NotificationSettings(
     var allowed by remember { mutableStateOf(Reminders.allowed(context)) }
     val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         allowed = granted
+        AgendaReceiver.enqueue(context)
         scope.launch { Reminders.refresh(context, suppressPast = granted) }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         val granted = Reminders.allowed(context)
         if (allowed != granted) scope.launch { Reminders.refresh(context, suppressPast = granted) }
         allowed = granted
+    }
+    val lessons = remember { coursePrefs(context) }
+    var courseOn by remember { mutableStateOf(lessons.getBoolean("enabled", false)) }
+    var minutes by remember { mutableIntStateOf(lessons.getInt("lead", 15)) }
+    val alarm = remember { context.getSystemService(android.app.AlarmManager::class.java) }
+    var precise by remember { mutableStateOf(alarm.precise()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        precise = alarm.precise()
+        AgendaReceiver.enqueue(context)
     }
     SecondaryScreen("通知管理", onClose) {
         SettingsSection("同步状态") {
@@ -45,6 +55,36 @@ internal fun NotificationSettings(
                 val received = device.firstOrNull { it.courseId == source.packageName }?.postedAtEpochMs
                 val description = received?.let { "最近收到 " + formatNoticeTime(it) } ?: "暂无消息"
                 ActionCard(source.label, description, "打开") { openCourseApp(context, source.packageName) }
+            }
+        }
+        SettingsSection("课程与日程") {
+            SuperSwitch(courseOn, { active ->
+                courseOn = active
+                lessons.edit().putBoolean("enabled", active).apply()
+                if (active && !allowed && Build.VERSION.SDK_INT >= 33) request.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                AgendaReceiver.enqueue(context)
+            }, "上课提醒", summary = "按调课后的时间提醒，包含个人日程")
+            if (courseOn) {
+                ActionCard("提前提醒", "上课前 $minutes 分钟") {
+                    val input = android.widget.EditText(context).apply {
+                        inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                        setText(minutes.toString())
+                        selectAll()
+                    }
+                    android.app.AlertDialog.Builder(context).setTitle("提前分钟数（1–120）").setView(input)
+                        .setPositiveButton("确定") { _, _ ->
+                            val n = input.text.toString().toIntOrNull()
+                            if (n != null && n in 1..120) {
+                                minutes = n
+                                lessons.edit().putInt("lead", n).apply()
+                                AgendaReceiver.enqueue(context)
+                            } else android.widget.Toast.makeText(context, "请输入 1 至 120", android.widget.Toast.LENGTH_SHORT).show()
+                        }.setNegativeButton("取消", null).show()
+                }
+                if (!precise && Build.VERSION.SDK_INT >= 31) ActionCard("准时提醒", "未授权精确闹钟，系统可能延迟送达", "授权") {
+                    runCatching { context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                        android.net.Uri.parse("package:${context.packageName}"))) }
+                }
             }
         }
         ListenerSettings()

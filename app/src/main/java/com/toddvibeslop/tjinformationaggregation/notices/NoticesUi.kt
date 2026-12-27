@@ -110,7 +110,7 @@ internal fun NoticesPage(
         if (actions.channel != null) selectedSource = actions.channel.takeIf { it == ONE_SOURCE_ID }
     }
     var showAssignments by rememberSaveable { mutableStateOf(actions.channel != CANVAS_SOURCE_ID) }
-    LaunchedEffect(actions.channel) { if (actions.channel == CANVAS_SOURCE_ID) showAssignments = false }
+    LaunchedEffect(actions.channel) { if (actions.channel != null) showAssignments = actions.channel == "deadline" }
     var collapsedSections by rememberSaveable {
         mutableStateOf(arrayListOf("announcements:read", "assignments:history"))
     }
@@ -433,12 +433,13 @@ internal fun assignmentDeadlineLabel(dueAtEpochMs: Long?, nowEpochMs: Long): Str
     if (dueAtEpochMs == null) return "未设截止时间"
     val diff = dueAtEpochMs - nowEpochMs
     if (diff <= 0L) return "已截止"
-    val minutes = ((diff + 59_999L) / 60_000L).coerceAtLeast(1L)
-    return when {
-        minutes < 60L -> "$minutes 分钟后截止"
-        minutes < 24L * 60L -> "${(minutes + 59L) / 60L} 小时后截止"
-        diff < 48L * 60L * 60L * 1000L -> "明天截止"
-        else -> "${(diff + 24L * 60L * 60L * 1000L - 1L) / (24L * 60L * 60L * 1000L)} 天后截止"
+    if (diff < 60_000L) return "剩余不足 1 分钟"
+    val minutes = diff / 60_000
+    return buildString {
+        append("剩余")
+        if (minutes >= 1440) append(" ${minutes / 1440} 天")
+        if (minutes / 60 % 24 > 0) append(" ${minutes / 60 % 24} 小时")
+        if (minutes % 60 > 0) append(" ${minutes % 60} 分钟")
     }
 }
 
@@ -660,6 +661,8 @@ private fun AssignmentRow(
     val dark = isSystemInDarkTheme()
     val accent = when {
         !upcoming -> null
+        assignment.submissionTypes != "date_only" && due - nowEpochMs <= 7_200_000L ->
+            if (dark) Color(0xFFFF9999) else Color(0xFFBC2933)
         due - nowEpochMs <= 86_400_000L -> if (dark) Color(0xFFFFB585) else Color(0xFFA24716)
         else -> if (dark) Color(0xFF98C2FF) else Color(0xFF175CB8)
     }
@@ -735,7 +738,13 @@ internal fun AssignmentDetailPage(
 ) {
     val uriHandler = LocalUriHandler.current
     var openFailed by remember { mutableStateOf(false) }
-    val now = remember(assignment.remoteId) { System.currentTimeMillis() }
+    var now by remember { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(assignment.remoteId) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(15_000)
+        }
+    }
     SecondaryScreen("作业详情", onClose, horizontal = 16.dp, compactTitle = true) {
         Text(
             assignment.title,

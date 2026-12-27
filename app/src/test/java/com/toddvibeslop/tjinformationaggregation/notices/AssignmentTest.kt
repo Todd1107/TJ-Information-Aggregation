@@ -222,10 +222,10 @@ class AssignmentTest {
         val now = 1_000_000_000L
         assertEquals("未设截止时间", assignmentDeadlineLabel(null, now))
         assertEquals("已截止", assignmentDeadlineLabel(now - 1L, now))
-        assertEquals("1 分钟后截止", assignmentDeadlineLabel(now + 1L, now))
-        assertEquals("2 小时后截止", assignmentDeadlineLabel(now + 90L * 60L * 1000L, now))
-        assertEquals("明天截止", assignmentDeadlineLabel(now + 25L * 60L * 60L * 1000L, now))
-        assertEquals("3 天后截止", assignmentDeadlineLabel(now + 49L * 60L * 60L * 1000L, now))
+        assertEquals("剩余不足 1 分钟", assignmentDeadlineLabel(now + 1L, now))
+        assertEquals("剩余 1 小时 30 分钟", assignmentDeadlineLabel(now + 90L * 60L * 1000L, now))
+        assertEquals("剩余 1 天 1 小时", assignmentDeadlineLabel(now + 25L * 60L * 60L * 1000L, now))
+        assertEquals("剩余 2 天 1 小时", assignmentDeadlineLabel(now + 49L * 60L * 60L * 1000L, now))
 
         val base = AssignmentEntity(
             sourceId = CANVAS_SOURCE_ID, accountKey = "a", remoteId = "1", courseId = "c",
@@ -335,12 +335,12 @@ class AssignmentTest {
         val now = 1_000_000_000L
         val hour = 60L * 60L * 1000L
         val day = 24L * hour
-        assertEquals("1 小时后截止", assignmentDeadlineLabel(now + hour, now))
-        assertEquals("明天截止", assignmentDeadlineLabel(now + day, now))
-        assertEquals("2 天后截止", assignmentDeadlineLabel(now + 2 * day, now))
-        assertEquals("3 天后截止", assignmentDeadlineLabel(now + 2 * day + 1, now))
-        assertEquals("7 天后截止", assignmentDeadlineLabel(now + 7 * day, now))
-        assertEquals("8 天后截止", assignmentDeadlineLabel(now + 7 * day + 1, now))
+        assertEquals("剩余 1 小时", assignmentDeadlineLabel(now + hour, now))
+        assertEquals("剩余 1 天", assignmentDeadlineLabel(now + day, now))
+        assertEquals("剩余 2 天", assignmentDeadlineLabel(now + 2 * day, now))
+        assertEquals("剩余 2 天", assignmentDeadlineLabel(now + 2 * day + 1, now))
+        assertEquals("剩余 7 天", assignmentDeadlineLabel(now + 7 * day, now))
+        assertEquals("剩余 7 天", assignmentDeadlineLabel(now + 7 * day + 1, now))
     }
 
     @Test fun futureTerminalStateWithoutSubmissionStaysActiveForReminders() {

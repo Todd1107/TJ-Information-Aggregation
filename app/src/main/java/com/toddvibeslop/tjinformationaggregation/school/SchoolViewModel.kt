@@ -62,6 +62,7 @@ class SchoolViewModel(
     private val repository: SchoolRepository,
     private val parseDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
+    val planAccount = repository.accountKey
     val scheduleSnapshots: StateFlow<ScheduleSnapshots?> = combine(repository.timetable, repository.exams, ::ScheduleSnapshots)
         .flowOn(parseDispatcher)
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)

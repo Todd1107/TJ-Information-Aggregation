@@ -163,7 +163,7 @@ internal fun openCourseApp(context: Context, packageName: String): Boolean {
 }
 
 @Composable
-internal fun ProfilePage(compact: Boolean, onOpenSchool: () -> Unit, onManage: () -> Unit, inline: Boolean) {
+internal fun ProfilePage(compact: Boolean, onWidgets: () -> Unit, onUpdate: () -> Unit, onOpenSchool: () -> Unit, onManage: () -> Unit, inline: Boolean) {
     ScrollableScreen("我的", compact, bottom = 112.dp) {
         val school: @Composable () -> Unit = {
             SettingsSection("学校") {
@@ -173,6 +173,10 @@ internal fun ProfilePage(compact: Boolean, onOpenSchool: () -> Unit, onManage: (
         val notices: @Composable () -> Unit = {
             SettingsSection("通知") {
                 ActionCard("通知管理", "同步状态、监听与提醒", onClick = onManage)
+            }
+            SettingsSection("应用") {
+                ActionCard("桌面小组件", "预览并添加课程和作业卡片", onClick = onWidgets)
+                ActionCard("检查更新", "聚·济 · " + installedVersion(androidx.compose.ui.platform.LocalContext.current), onClick = onUpdate)
             }
         }
         if (windowLayout.tablet && !inline) {
