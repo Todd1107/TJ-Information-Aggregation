@@ -65,12 +65,7 @@ internal fun NotificationSettings(
             ActionCard("教务公告", "$status\n$last", "打开") { one.checkedLogin = false; actions.onSchool(null) }
             for (source in PushSource.entries) {
                 val received = device.firstOrNull { it.courseId == source.packageName }?.postedAtEpochMs
-                val health = when {
-                    switches[source.packageName] != true -> "监听已关闭"
-                    !access -> "缺少通知访问权限"
-                    !connected -> "等待系统连接监听服务"
-                    else -> "监听已连接 · 登录由原应用管理"
-                }
+                val health = pushStatus(source, switches[source.packageName] == true, access)
                 val recent = received?.let { "最近收到 " + formatNoticeTime(it) } ?: "暂无推送记录"
                 ActionCard(source.label, "$health\n$recent", "打开") { openCourseApp(context, source.packageName) }
             }

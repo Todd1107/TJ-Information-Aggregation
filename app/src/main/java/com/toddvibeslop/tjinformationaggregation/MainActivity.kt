@@ -103,6 +103,11 @@ class MainActivity : ComponentActivity() {
         destination = intent
     }
 
+    override fun onResume() {
+        super.onResume()
+        refreshDeviceNotices(applicationContext)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val schoolFactory = lifecycleScope.async(Dispatchers.IO) {

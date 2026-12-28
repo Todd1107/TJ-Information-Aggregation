@@ -103,3 +103,7 @@
 点「添加」调用 [Android 标准固定小组件接口](https://developer.android.com/reference/android/appwidget/AppWidgetManager#requestPinAppWidget(android.content.ComponentName,android.os.Bundle,android.app.PendingIntent))。收到本次确认回调或发现该组件的新实例后才提示成功。未确认时显示手动添加路径，允许重试。小米设备额外提供「桌面快捷方式」设置入口。
 
 首次打开显示权限引导，Android 13 起申请发送通知。通知访问、闹钟和提醒、安装更新等特殊权限按需逐项由用户确认。允许后不替用户开启监听或提醒。旧版升级可从「我的 → 权限管理」进入。
+
+## alpha-0.6.2 消息源状态
+
+学习通、知到页面在来源切换栏下显示当前监听状态和刷新按钮。状态描述系统通知栏，历史记录单独保留。未授权时可打开系统通知访问设置，已授权但监听未连接的小米设备提供自启动入口。已读消息继续收进历史通知。

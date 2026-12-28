@@ -2,6 +2,11 @@ package com.toddvibeslop.tjinformationaggregation.notices
 
 import android.app.Notification
 import android.app.NotificationManager
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import java.lang.ref.WeakReference
+import androidx.compose.runtime.mutableStateMapOf
 import android.content.ComponentName
 import android.content.Context
 import android.service.notification.NotificationListenerService
@@ -34,46 +39,138 @@ internal fun hasNotificationAccess(context: Context): Boolean =
         ComponentName(context, CourseNotificationListener::class.java),
     )
 
+private var listener = WeakReference<CourseNotificationListener>(null)
+private var lastAttempt = -10_000L
+private val checks = mutableStateMapOf<PushSource, String>()
+
+internal fun pushStatus(source: PushSource, enabled: Boolean, access: Boolean): String = when {
+    !enabled -> "监听已关闭"
+    !access -> "需要通知访问权限"
+    !connected -> "监听未连接 · 点刷新重试"
+    else -> checks[source] ?: "监听已连接"
+}
+
+// Called on the main thread. A suspended or revoked listener cannot query the notification tray.
+internal fun refreshDeviceNotices(context: Context, source: PushSource? = null) {
+    val prefs = pushSettings(context)
+    if (!PushSource.entries.any { (source == null || source == it) && prefs.getBoolean(it.packageName, false) }) return
+    if (!hasNotificationAccess(context)) return
+    if (listener.get()?.scan(source) == true) return
+    val now = SystemClock.elapsedRealtime()
+    if (source == null && now - lastAttempt < 10_000) return
+    lastAttempt = now
+    val component = ComponentName(context, CourseNotificationListener::class.java)
+    runCatching { NotificationListenerService.requestRebind(component) }
+    // A failed OEM bind can remain registered as enabled. Reset only our own stale binding.
+    if (android.os.Build.VERSION.SDK_INT >= 34) {
+        val app = context.applicationContext
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (!connected && lastAttempt == now && hasNotificationAccess(app) &&
+                PushSource.entries.any { prefs.getBoolean(it.packageName, false) }) {
+                runCatching { NotificationListenerService.requestUnbind(component) }
+                runCatching { NotificationListenerService.requestRebind(component) }
+            }
+        }, 1100L)
+    }
+}
+
+internal fun pushCategory(title: String, body: String): String {
+    val text = title + "\n" + body
+    return when {
+        "考试" in text || "测验" in text -> "考试"
+        "签到" in text || "考勤" in text -> "签到"
+        "作业" in text || "任务点" in text -> "作业"
+        "公告" in text || "通知" in text || "课程" in text -> "课程通知"
+        else -> "其他"
+    }
+}
+
 class CourseNotificationListener : NotificationListenerService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val activeKeys = mutableMapOf<String, String>()
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        listener = WeakReference(this)
         connected = true
-        activeNotifications?.forEach(::onNotificationPosted)
+        scan(null)
+    }
+
+    internal fun scan(source: PushSource?): Boolean {
+        val enabled = PushSource.entries.filter {
+            (source == null || source == it) && pushSettings(this).getBoolean(it.packageName, false)
+        }
+        if (enabled.isEmpty() || !hasNotificationAccess(this)) return true
+        val current = runCatching { activeNotifications }.getOrNull()
+        if (current == null) {
+            connected = false
+            return false
+        }
+        connected = true
+        for (platform in enabled) {
+            val entries = current.filter { it.packageName == platform.packageName }
+            val count = entries.count { capture(platform, it) }
+            checks[platform] = when {
+                entries.isEmpty() -> "监听已连接 · 通知栏暂无消息"
+                count == 0 -> "监听已连接 · 暂无可读正文"
+                else -> "监听已连接 · 识别到 ${count} 条"
+            }
+        }
+        return true
+    }
+
+    private fun disconnected() {
+        activeKeys.clear()
+        if (listener.get() !== this) return
+        listener.clear()
+        activeActions.clear()
+        checks.clear()
+        connected = false
+        val app = applicationContext
+        val delay = (10_000 - (SystemClock.elapsedRealtime() - lastAttempt)).coerceAtLeast(1500L)
+        Handler(Looper.getMainLooper()).postDelayed({
+            if (!connected) refreshDeviceNotices(app)
+        }, delay)
     }
 
     override fun onListenerDisconnected() {
-        activeKeys.clear()
-        activeActions.clear()
-        connected = false
+        disconnected()
         super.onListenerDisconnected()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val source = PushSource.entries.firstOrNull { it.packageName == sbn.packageName } ?: return
         if (!hasNotificationAccess(this) || !pushSettings(this).getBoolean(source.packageName, false)) return
-        val base = deviceNotice(source, sbn.notification, sbn.postTime) ?: return
+        if (capture(source, sbn)) checks.remove(source)
+    }
+
+    private fun capture(source: PushSource, sbn: StatusBarNotification): Boolean {
+        val base = runCatching { deviceNotice(source, sbn.notification, sbn.postTime) }.getOrNull() ?: return false
         val id = activeKeys.getOrPut(sbn.key) { CanvasHtml.sha256(sbn.key + ":" + sbn.postTime) }
         val item = base.copy(remoteId = id)
         val action = sbn.notification.contentIntent
         if (action == null) activeActions.remove(id) else activeActions[id] = action
         scope.launch {
             if (hasNotificationAccess(applicationContext) && pushSettings(applicationContext).getBoolean(source.packageName, false)) {
-                saveDeviceNotice(NoticesDatabase.get(applicationContext), item)
+                try {
+                    saveDeviceNotice(NoticesDatabase.get(applicationContext), item)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    kotlinx.coroutines.withContext(Dispatchers.Main) { checks[source] = "保存失败 · 点刷新重试" }
+                }
             }
         }
+        return true
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         activeKeys.remove(sbn.key)?.let { activeActions.remove(it) }
+        PushSource.entries.firstOrNull { it.packageName == sbn.packageName }?.let { checks.remove(it) }
     }
 
     override fun onDestroy() {
-        connected = false
-        activeKeys.clear()
-        activeActions.clear()
+        disconnected()
         scope.cancel()
         super.onDestroy()
     }
@@ -82,9 +179,22 @@ class CourseNotificationListener : NotificationListenerService() {
 internal fun deviceNotice(source: PushSource, notification: Notification, time: Long): NoticeEntity? {
     if (notification.flags and (Notification.FLAG_GROUP_SUMMARY or Notification.FLAG_ONGOING_EVENT) != 0) return null
     val extras = notification.extras
-    val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
-    val text = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
-        ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.trim().orEmpty()
+    fun field(key: String) = extras.getCharSequence(key)?.toString()?.trim().orEmpty()
+    val title = field(Notification.EXTRA_TITLE).ifBlank { field(Notification.EXTRA_TITLE_BIG) }
+    @Suppress("DEPRECATION")
+    val chat = runCatching {
+        extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.let {
+            Notification.MessagingStyle.Message.getMessagesFromBundleArray(it)
+        }
+    }.getOrNull().orEmpty()
+    val lines = chat.mapNotNull { message ->
+        val body = message.text?.toString()?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        message.senderPerson?.name?.takeIf { it.isNotBlank() }?.let { "$it：$body" } ?: body
+    }
+    val text = lines.joinToString("\n").ifBlank { field(Notification.EXTRA_BIG_TEXT) }
+        .ifBlank { extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString("\n")?.trim().orEmpty() }
+        .ifBlank { field(Notification.EXTRA_TEXT) }
+        .ifBlank { field(Notification.EXTRA_SUB_TEXT) }
     if (title.isBlank() && text.isBlank()) return null
     val content = text.take(5000)
     val heading = title.ifBlank { source.label }.take(300)
@@ -92,7 +202,7 @@ internal fun deviceNotice(source: PushSource, notification: Notification, time: 
     return NoticeEntity(
         sourceId = DEVICE_SOURCE, accountKey = DEVICE_ACCOUNT, remoteId = hash,
         courseId = source.packageName, courseName = source.label, title = heading,
-        summary = CanvasHtml.summary(content), body = content, author = null, originalUrl = "",
+        summary = CanvasHtml.summary(content), body = content, author = chat.lastOrNull()?.senderPerson?.name?.toString()?.take(120), originalUrl = "",
         postedAtEpochMs = time, createdAtEpochMs = time, fetchedAtEpochMs = time, firstSeenAtEpochMs = time,
         contentHash = hash, isRead = false, readAtEpochMs = null,
     )

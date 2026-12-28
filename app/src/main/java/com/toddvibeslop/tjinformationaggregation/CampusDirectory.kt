@@ -205,6 +205,7 @@ internal fun ListenerSettings() {
                 SuperSwitch(enabled, { selected ->
                     enabled = selected
                     prefs.edit().putBoolean(source.packageName, selected).apply()
+                    if (selected && permitted) com.toddvibeslop.tjinformationaggregation.notices.refreshDeviceNotices(context, source)
                     if (selected && !permitted) context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                 }, source.label, summary = if (enabled && !permitted) "等待系统授权" else if (enabled && com.toddvibeslop.tjinformationaggregation.notices.connected) "监听已连接" else if (enabled) "等待系统连接" else "收集手机收到的课程通知")
             }

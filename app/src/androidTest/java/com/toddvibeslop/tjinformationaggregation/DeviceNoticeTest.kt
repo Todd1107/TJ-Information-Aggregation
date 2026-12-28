@@ -12,6 +12,34 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DeviceNoticeTest {
+    @Test fun bothAppsReadExpandedLinesAndConversationSenders() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val inbox = Notification.Builder(context, "test").setContentTitle("课程")
+            .setStyle(Notification.InboxStyle().addLine("课堂签到").addLine("请及时完成")).build()
+        val sender = android.app.Person.Builder().setName("老师").build()
+        val chat = Notification.Builder(context, "test").setStyle(
+            Notification.MessagingStyle(android.app.Person.Builder().setName("我").build())
+                .addMessage("作业已发布", 100L, sender)
+        ).build()
+        for (source in PushSource.entries) {
+            assertEquals("课堂签到\n请及时完成", deviceNotice(source, inbox, 100L)?.body)
+            val row = requireNotNull(deviceNotice(source, chat, 200L))
+            assertEquals("老师", row.author)
+            assertTrue(row.body.contains("作业已发布"))
+            assertEquals("作业", pushCategory(row.title, row.body))
+        }
+    }
+
+    @Test fun plainTextSurvivesEmptyExpandedText() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val data = Notification.Builder(context, "test").setContentTitle("课程通知")
+            .setContentText("期中考试安排").build()
+        data.extras.putCharSequence(Notification.EXTRA_BIG_TEXT, " ")
+        val row = requireNotNull(deviceNotice(PushSource.Learning, data, 100L))
+        assertEquals("期中考试安排", row.body)
+        assertEquals("考试", pushCategory(row.title, row.body))
+    }
+
     @Test fun testNotificationsPreserveReadStateAndSeparateSources() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val database = Room.inMemoryDatabaseBuilder(context, NoticesDatabase::class.java).build()

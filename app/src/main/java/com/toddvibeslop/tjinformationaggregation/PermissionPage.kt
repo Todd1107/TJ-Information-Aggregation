@@ -45,6 +45,7 @@ private fun specialScreens(context: Context, access: Access): List<Intent> {
         Access.Shortcut -> Intent("miui.intent.action.APP_PERM_EDITOR").setPackage("com.miui.securitycenter")
             .putExtra("extra_pkgname", context.packageName)
         Access.Send -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        Access.AutoStart -> Intent("miui.intent.action.OP_AUTO_START").setPackage("com.miui.securitycenter")
         Access.Listen -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
         Access.Alarm -> Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, app)
         Access.Update -> Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, app)
@@ -64,10 +65,15 @@ internal fun openShortcutSettings(context: Context) {
     openSettings(context, Access.Shortcut) { context.startActivity(it) }
 }
 
+internal fun openAutoStart(context: Context) {
+    openSettings(context, Access.AutoStart) { context.startActivity(it) }
+}
+
 private enum class Access(val label: String, val hint: String) {
     Send("发送通知", "显示新公告、作业截止和上课提醒"),
     Shortcut("桌面快捷方式", "在「其他权限」中允许添加桌面小组件"),
     Listen("通知访问", "读取学习通、知到推送，仅保存你在通知管理中开启的来源"),
+    AutoStart("自启动", "若通知访问已授权但监听未连接，请允许聚·济自启动"),
     Alarm("闹钟和提醒", "让上课和个人日程提醒准时送达"),
     Update("安装应用", "从应用内安装已核验签名的聚·济更新"),
 }
@@ -77,6 +83,7 @@ private fun accessState(context: Context) = buildMap<Access, Boolean?> {
     // Xiaomi exposes a settings page, but no public API for this separate launcher permission.
     if (xiaomiDevice) put(Access.Shortcut, null)
     put(Access.Listen, hasNotificationAccess(context))
+    if (xiaomiDevice) put(Access.AutoStart, null)
     if (Build.VERSION.SDK_INT >= 31) put(Access.Alarm, context.getSystemService(AlarmManager::class.java).precise())
     put(Access.Update, context.packageManager.canRequestPackageInstalls())
 }
@@ -85,7 +92,7 @@ private fun accessState(context: Context) = buildMap<Access, Boolean?> {
 internal fun PermissionPage(first: Boolean, close: () -> Unit) {
     val context = LocalContext.current
     var grants by remember { mutableStateOf(accessState(context)) }
-    var shortcutVisited by rememberSaveable { mutableStateOf(false) }
+    var visited by rememberSaveable { mutableStateOf(intArrayOf()) }
     var asked by rememberSaveable { mutableStateOf(false) }
     var queue by rememberSaveable { mutableStateOf(intArrayOf()) }
     var advancing by rememberSaveable { mutableStateOf(false) }
@@ -107,8 +114,8 @@ internal fun PermissionPage(first: Boolean, close: () -> Unit) {
             request.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else if (!openSettings(context, access) { screen.launch(it) }) {
             queue = intArrayOf()
-        } else if (access == Access.Shortcut) {
-            shortcutVisited = true
+        } else if (grants[access] == null && access.ordinal !in visited) {
+            visited += access.ordinal
         }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { grants = accessState(context) }
@@ -126,7 +133,7 @@ internal fun PermissionPage(first: Boolean, close: () -> Unit) {
         if (next != null) ask(Access.entries[next])
     }
     val missing = grants.filter { (access, granted) ->
-        granted != true && !(access == Access.Send && asked) && !(access == Access.Shortcut && shortcutVisited)
+        granted != true && !(access == Access.Send && asked) && access.ordinal !in visited
     }.keys
     SecondaryScreen(if (first) "欢迎使用聚·济" else "权限管理", close) {
         Text("可按需授权，也可以稍后在「我的 → 权限管理」中设置。提醒和通知监听仍需在「通知管理」中开启。",

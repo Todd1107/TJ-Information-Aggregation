@@ -210,25 +210,19 @@ internal fun NoticesPage(
             if (last == 0L && !actions.oneStatus.refresh) NoticeInfoCard("尚未同步", "点刷新读取教务公告")
             else if (last > 0L && current.isEmpty()) NoticeInfoCard("暂无公告", "最近 30 天和置顶公告")
         }
+        val source = sources.firstOrNull { it.packageName == selectedSource }
+        if (source != null) key(source) { DeviceStatus(source) }
         if (selectedSource != null || !showAssignments) MessageControls(manager, current, actions)
         if (selectedSource != null) pins.forEach { item -> NoticeRow(item, { onOpenNotice(item) }) }
         if (selectedSource == ONE_SOURCE_ID) {
             recent.forEach { item -> NoticeRow(item, { onOpenNotice(item) }) }
         }
-        val source = sources.firstOrNull { it.packageName == selectedSource }
         if (source != null) {
-            val messages = recent
-            val listening = hasNotificationAccess(context) && pushSettings(context).getBoolean(source.packageName, false)
             if (visible.isEmpty()) {
-                NoticeInfoCard("暂无${source.label}通知", if (listening) "新推送会显示在这里。" else "在「我的 → 通知管理」开启监听并授权。")
+                Text(if (manager.savedOnly) "暂无收藏" else "暂无已保存的通知",
+                    color = scheme.onSurfaceVariantSummary, style = fonts.body2)
             } else {
-                messages.groupBy { item ->
-                    when {
-                        "作业" in item.title || "作业" in item.body -> "作业"
-                        "公告" in item.title || "公告" in item.body -> "公告"
-                        else -> "其他"
-                    }
-                }.forEach { (label, group) ->
+                recent.groupBy { pushCategory(it.title, it.body) }.forEach { (label, group) ->
                     val key = source.packageName + label
                     FoldableSectionHeader(label, group.size.toString(), key !in collapsedSections) { toggleSection(key) }
                     if (key !in collapsedSections) group.forEach { item -> NoticeRow(item, { onOpenNotice(item) }) }
@@ -292,6 +286,52 @@ internal fun NoticesPage(
             }
         }
     }
+    }
+}
+
+@Composable
+private fun DeviceStatus(source: PushSource) {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(false) }
+    var access by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableStateOf(false) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        enabled = pushSettings(context).getBoolean(source.packageName, false)
+        access = hasNotificationAccess(context)
+    }
+    LaunchedEffect(refreshing) {
+        if (refreshing) {
+            refreshDeviceNotices(context, source)
+            delay(1500)
+            refreshing = false
+        }
+    }
+    Row(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(20.dp))
+        .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(source.label, color = scheme.onSurface, style = fonts.body1)
+            val status = when {
+                !enabled -> "请在「我的 → 通知管理」开启监听"
+                refreshing -> if (connected) "正在检查通知栏" else "正在请求系统重连"
+                access && !connected && com.toddvibeslop.tjinformationaggregation.xiaomiDevice -> "未连接 · 请允许聚·济自启动后刷新"
+                else -> pushStatus(source, enabled, access)
+            }
+            Text(status, color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
+        }
+        if (enabled && access) {
+            Box(Modifier.size(44.dp).press(enabled = !refreshing) { refreshing = true },
+                contentAlignment = Alignment.Center) {
+                if (refreshing) InfiniteProgressIndicator(size = 18.dp)
+                else Icon(Icons.Filled.Refresh, "刷新${source.label}通知", Modifier.size(22.dp), tint = scheme.onSurface)
+            }
+        }
+        if (enabled && (!connected || !access) && !refreshing) {
+            if (access && com.toddvibeslop.tjinformationaggregation.xiaomiDevice) {
+                HyperChip("自启动") { com.toddvibeslop.tjinformationaggregation.openAutoStart(context) }
+            } else HyperChip("授权设置") {
+                runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+            }
+        }
     }
 }
 
@@ -896,7 +936,7 @@ internal fun NoticeDetailPage(
         }
         if (openFailed) {
             Text(
-                "无法打开系统浏览器，请检查是否有可用的浏览器。",
+                if (device) "无法打开${notice.courseName}，请确认应用已安装。" else "无法打开系统浏览器，请检查是否有可用的浏览器。",
                 color = scheme.onSurfaceVariantSummary,
                 style = fonts.footnote1,
             )
