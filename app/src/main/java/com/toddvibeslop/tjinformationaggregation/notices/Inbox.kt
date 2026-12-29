@@ -102,6 +102,12 @@ internal data class Inbox(val tasks: List<TaskRow> = emptyList(),
     val series: Map<Triple<String, String, String>, ChatSeries> = emptyMap()) {
     private val visibleChat = (messages.asSequence().flatten() + tasks.asSequence().flatMap { it.notices })
         .filter { it.isChat }.map { it.identity }.toHashSet()
+    // Resolve again after a sync. Never apply a pending confirmation as a toggle.
+    fun completionTarget(id: String, now: Long = System.currentTimeMillis()): TaskRow? =
+        tasks.singleOrNull { it.task.id == id }?.takeUnless {
+            it.task.done || it.task.dismissed || it.assignment?.completedByCanvas(now) == true
+        }
+
     fun accepts(item: NoticeEntity) = !item.isChat || item.identity in visibleChat
     fun display(item: NoticeEntity) = series[item.identity]?.combined ?: item
     fun originals(item: NoticeEntity) = series[item.identity]?.rows ?: listOf(item)

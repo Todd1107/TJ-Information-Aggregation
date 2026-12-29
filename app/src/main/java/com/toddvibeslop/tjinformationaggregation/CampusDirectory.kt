@@ -119,10 +119,7 @@ internal fun CampusDirectory(compact: Boolean, onOpen: (CampusLink) -> Unit, act
         }
         unavailable?.let { Text(it, color = scheme.onSurfaceVariantSummary) }
     }
-    androidx.compose.animation.AnimatedVisibility(action != null,
-        enter = androidx.compose.animation.slideInHorizontally(Motion.settle()) { it / 2 } + androidx.compose.animation.fadeIn(Motion.settle()),
-        exit = androidx.compose.animation.slideOutHorizontally(Motion.release()) { it / 2 } + androidx.compose.animation.fadeOut(Motion.release())) {
-        val option = remember { requireNotNull(action) }
+    SecondaryDestination(action, "管理常用入口") { option ->
         ManageFavorites(favorites, option, onClose)
     }
 }

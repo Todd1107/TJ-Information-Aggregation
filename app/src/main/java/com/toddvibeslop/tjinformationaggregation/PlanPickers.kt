@@ -1,7 +1,6 @@
 package com.toddvibeslop.tjinformationaggregation
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.*
@@ -118,14 +117,14 @@ private fun CalendarPanel(label: String, initial: LocalDate, lower: LocalDate, u
                 HyperChip("上个月", icon = MiuixIcons.ChevronBackward, enabled = month > YearMonth.from(lower)) {
                     month = month.minusMonths(1)
                 }
-                AnimatedContent(month) {
+                AnimatedContent(month, transitionSpec = { monthTransition() }, label = "月份标题") {
                     Text("${it.year} 年 ${it.monthValue} 月", style = fonts.title3, color = scheme.onSurface, fontWeight = FontWeight.SemiBold)
                 }
                 HyperChip("下个月", icon = MiuixIcons.ChevronForward, enabled = month < YearMonth.from(upper)) {
                     month = month.plusMonths(1)
                 }
             }
-            AnimatedContent(month) { current ->
+            AnimatedContent(month, transitionSpec = { monthTransition() }, label = "月份日期") { current ->
                 val first = current.atDay(1).dayOfWeek.value - 1
                 Column {
                     for (week in -1..5) Row {
@@ -135,7 +134,7 @@ private fun CalendarPanel(label: String, initial: LocalDate, lower: LocalDate, u
                             val enabled = date != null && date in lower..upper && (!mondayOnly || day == 0)
                             val active = date == selected
                             val fill by animateColorAsState(if (active) scheme.secondaryContainer else Color.Transparent, Motion.settle())
-                            Box(Modifier.weight(1f).height(43.dp).then(if (enabled) Modifier.press {
+                            Box(Modifier.weight(1f).height(43.dp).then(if (enabled && current == month) Modifier.press {
                                 selected = requireNotNull(date)
                             } else Modifier), contentAlignment = Alignment.Center) {
                                 Box(Modifier.size(38.dp).background(fill, CircleShape), contentAlignment = Alignment.Center) {
@@ -229,4 +228,11 @@ private fun RowScope.Wheel(state: PagerState, label: String, compact: Boolean, t
             }
         }
     }
+}
+
+private fun AnimatedContentTransitionScope<YearMonth>.monthTransition(): ContentTransform {
+    val direction = if (targetState > initialState) 1 else -1
+    val enter = slideInHorizontally(Motion.settle()) { direction * it / 6 } + fadeIn(Motion.settle())
+    val exit = slideOutHorizontally(Motion.release()) { -direction * it / 6 } + fadeOut(Motion.release())
+    return (enter togetherWith exit).using(null)
 }

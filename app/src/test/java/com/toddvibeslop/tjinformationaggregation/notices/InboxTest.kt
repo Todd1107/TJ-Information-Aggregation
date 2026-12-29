@@ -14,6 +14,23 @@ class InboxTest {
         NoticeEntity(DEVICE_SOURCE, DEVICE_ACCOUNT, source.name + at, source.packageName, source.label,
             group, body, body, null, "", at, at, at, at, source.name + at, false, null)
 
+    @Test fun completionResolvesTheLatestVersionByIdAndCannotUndoOrRevive() {
+        val original = Todo(title = "计划", kind = MEETING, day = day.toString(), time = "10:00")
+        val changed = original.copy(title = "新计划", time = "11:00")
+        fun board(vararg items: Todo) = Inbox(items.map { TaskRow(it) })
+        assertEquals(changed, board(Todo(), changed).completionTarget(original.id, now)?.task)
+        assertNull(board().completionTarget(original.id, now))
+        assertNull(board(original.copy(done = true)).completionTarget(original.id, now))
+        assertNull(board(original.copy(dismissed = true)).completionTarget(original.id, now))
+        assertNull(board(original, changed).completionTarget(original.id, now))
+    }
+
+    @Test fun overdueTasksStillAllowManualConfirmation() {
+        val row = TaskRow(Todo(title = "补交", day = day.toString(), time = "08:00"))
+        assertTrue(row.task.inHistory(now))
+        assertEquals(row, Inbox(listOf(row)).completionTarget(row.task.id, now))
+    }
+
     @Test fun academicBulletinsNeverBecomeTasksEvenWithOldEdits() {
         for (title in listOf("请在明天18:00前提交作业", "今晚7点开会", "下周三晚七点半举办讲座")) {
             val bulletin = message(PushSource.Learning, "").copy(

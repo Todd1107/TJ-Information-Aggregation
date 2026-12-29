@@ -326,14 +326,21 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
             AgendaReceiver.enqueue(context)
             scope.launch { Reminders.refresh(context) }
         }
-        val taskActions = Tasks(board, { todo = it }) { row ->
-            val task = row.task
+        var completionId by remember(store, account, noticesState.syncState?.accountKey, destination) {
+            mutableStateOf<String?>(null)
+        }
+        fun setCompleted(row: TaskRow, done: Boolean) {
             val assignment = row.assignment
+            if (row.task.done == done || assignment?.completedByCanvas(System.currentTimeMillis()) == true) return
             if (assignment != null && assignment.canMarkComplete()) {
-                noticesViewModel?.setAssignmentCompletion(assignment, !task.done)
-            } else if (assignment?.completedByCanvas(System.currentTimeMillis()) != true) {
-                writeTask(task.id, task.copy(done = !task.done))
+                noticesViewModel?.setAssignmentCompletion(assignment, done)
+            } else {
+                writeTask(row.task.id, row.task.copy(done = done))
             }
+        }
+        val taskActions = Tasks(board, { todo = it }) { row ->
+            if (row.task.done) setCompleted(row, false)
+            else completionId = row.task.id
         }
         val plan = remember(basePlan, changes, board.appointments) { basePlan.adjusted(changes + board.appointments) }
         val display = plan.takeIf { loadedPlan != null || plan.changes.isNotEmpty() }
@@ -437,7 +444,6 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                 SecondaryDestination(selectedAssignment, "作业详情") { assignment ->
                     AssignmentDetailPage(
                         assignment = assignment,
-                        onSetCompleted = { noticesViewModel?.setAssignmentCompletion(assignment, it) },
                         onClose = { selectedAssignmentId = null },
                     )
                 }
@@ -565,6 +571,19 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                 SchoolWebScreen(purpose, viewModel, onClose = { webTask = null })
             }
             if (schedule is ScheduleStartup.Ready) OneRefresh(actions)
+            completionId?.let { id ->
+                val target = board.completionTarget(id)
+                if (target == null) {
+                    LaunchedEffect(id) { completionId = null }
+                } else {
+                    CompletionDialog(target, dismiss = { completionId = null }) {
+                        if (completionId == id) {
+                            completionId = null
+                            setCompleted(target, true)
+                        }
+                    }
+                }
+            }
         }
         }
     }
@@ -602,11 +621,11 @@ internal fun <T : Any> SecondaryDestination(page: T?, label: String, content: @C
 }
 
 // A leaving page remains composed until its slide ends. Intercept taps before its old controls see them.
-private fun Modifier.pageInput(active: Boolean) = pointerInput(active) {
+internal fun Modifier.pageInput(active: Boolean): Modifier = if (active) this else pointerInput(Unit) {
     awaitPointerEventScope {
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Initial)
-            if (!active) event.changes.forEach { it.consume() }
+            event.changes.forEach { it.consume() }
         }
     }
 }
@@ -778,8 +797,8 @@ private fun CampusContent(
                 val available = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
                 val width = (available * .27f).coerceIn(228.dp, 296.dp)
                 AnimatedVisibility(selected != null,
-                    enter = expandHorizontally(expandFrom = Alignment.End, animationSpec = Motion.settle()) + fadeIn(),
-                    exit = shrinkHorizontally(shrinkTowards = Alignment.End, animationSpec = Motion.release()) + fadeOut()) {
+                    enter = expandHorizontally(expandFrom = Alignment.End, animationSpec = Motion.settle()) + fadeIn(Motion.settle()),
+                    exit = shrinkHorizontally(shrinkTowards = Alignment.End, animationSpec = Motion.release()) + fadeOut(Motion.release())) {
                     val current = selected
                     var last by remember { mutableStateOf(current) }
                     LaunchedEffect(current) { if (current != null) last = current }

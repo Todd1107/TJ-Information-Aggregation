@@ -362,6 +362,10 @@ class AssignmentTest {
             omitFromFinalGrade = false, submittedAtEpochMs = null, submissionState = "graded",
             excused = false, contentHash = "h", firstSeenAtEpochMs = 1L, fetchedAtEpochMs = 1L,
         )
+        val row = TaskRow(Todo(title = "确认中"), assignment = base)
+        val board = Inbox(listOf(row))
+        assertEquals(row, board.completionTarget(row.task.id, now))
+        assertEquals(null, board.completionTarget(row.task.id, now + 60_001))
         assertFalse(assignmentCompleted(base, now))
         for (state in listOf("graded", "submitted", "pending_review")) {
             val pending = base.copy(submissionState = state)

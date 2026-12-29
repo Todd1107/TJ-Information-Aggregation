@@ -1,8 +1,9 @@
 package com.toddvibeslop.tjinformationaggregation.notices
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.fadeIn
@@ -15,7 +16,6 @@ import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.*
 import com.toddvibeslop.tjinformationaggregation.notices.data.*
 import com.toddvibeslop.tjinformationaggregation.ActionCard
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.CircleShape
@@ -28,6 +28,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.selected
+import com.toddvibeslop.tjinformationaggregation.pageInput
 import com.toddvibeslop.tjinformationaggregation.Motion
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
@@ -116,9 +117,11 @@ internal fun NoticesPage(
     }
     val unread = board.messages.count { group -> group.any { !it.isRead } }
     val options = listOf("待办", "通知", "公告")
+    val position by animateFloatAsState(tab.toFloat(), Motion.paging, label = "分类切换")
+    var historyOpen by rememberSaveable { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(true) }
     CompositionLocalProvider(LocalSelection provides manager) {
         ScrollableScreen("待办&通知", compact, bottom = 112.dp, scroll = scroll, onSearch = onSearch, sticky = {
-            val position by animateFloatAsState(tab.toFloat(), Motion.paging, label = "分类高亮")
             val shade = scheme.onSurface
             Box(Modifier.fillMaxWidth().height(50.dp).background(scheme.surfaceContainer, CircleShape)
                 .padding(4.dp).selectableGroup()) {
@@ -173,7 +176,11 @@ internal fun NoticesPage(
                     if (refreshing) InfiniteProgressIndicator(size = 18.dp)
                     else Icon(Icons.Filled.Refresh, "刷新全部来源", Modifier.size(21.dp), tint = scheme.onSurface)
                 }
-                if (tab == 0) HyperChip("添加", icon = Icons.Filled.Add, action = ChipAction.Primary) { tasks.edit(Todo()) }
+                AnimatedVisibility(tab == 0,
+                    enter = expandHorizontally(Motion.settle(), expandFrom = Alignment.End) + fadeIn(Motion.settle()),
+                    exit = shrinkHorizontally(Motion.release(), shrinkTowards = Alignment.End) + fadeOut(Motion.release())) {
+                    HyperChip("添加", icon = Icons.Filled.Add, action = ChipAction.Primary, enabled = tab == 0) { tasks.edit(Todo()) }
+                }
             }
             if (one.needsUser) {
                 ActionCard("1 系统", one.status, "去验证") { actions.onSchool(null) }
@@ -196,38 +203,42 @@ internal fun NoticesPage(
                 }
                 state.message?.let { NoticeMessageCard(it, onDismissMessage) }
             }
-            val reveal = remember(tab) { Animatable(0f) }
-            LaunchedEffect(reveal) { reveal.animateTo(1f, tween(190)) }
+            // Drive the content and indicator from one interruptible movement. No fade on first layout.
             Column(Modifier.fillMaxWidth().graphicsLayer {
+                val distance = (tab - position).coerceIn(-1f, 1f)
                 compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
-                alpha = .65f + .35f * reveal.value
-                translationY = (1f - reveal.value) * 7.dp.toPx()
+                alpha = 1f - .24f * kotlin.math.abs(distance)
+                translationX = distance * 14.dp.toPx()
             }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (tab == 0) {
-                    var historyOpen by rememberSaveable { mutableStateOf(false) }
-                    var expanded by rememberSaveable { mutableStateOf(true) }
                     @Composable fun Card(row: TaskRow) {
-                        key(row.task.id) {
-                            TodoCard(row, now) {
-                                when {
-                                    row.assignment != null -> onOpenAssignment(row.assignment.remoteId)
-                                    row.notices.isNotEmpty() -> onOpenNotice(row.notices.last())
-                                    else -> tasks.edit(row.task)
-                                }
+                        TodoCard(row, now) {
+                            when {
+                                row.assignment != null -> onOpenAssignment(row.assignment.remoteId)
+                                row.notices.isNotEmpty() -> onOpenNotice(row.notices.last())
+                                else -> tasks.edit(row.task)
                             }
                         }
                     }
-                    if (pending.isEmpty() && !state.loading) NoticeInfoCard("暂无待办", "点击添加，或从通知详情转为待办。")
-                    if (pending.isNotEmpty()) {
-                        FoldableSectionHeader("未完成", "${pending.size} 项", expanded) { expanded = !expanded }
-                        RevealRows(expanded) { pending.forEach { Card(it) } }
+                    AnimatedVisibility(pending.isEmpty() && !state.loading, enter = rowsEnter(), exit = rowsExit()) {
+                        NoticeInfoCard("暂无待办", "点击添加，或从通知详情转为待办。")
                     }
-                    if (history.isNotEmpty()) {
-                        FoldableSectionHeader("已完成与已过期", "${history.size} 项", historyOpen) { historyOpen = !historyOpen }
-                        RevealRows(historyOpen) {
-                            var limit by remember { mutableIntStateOf(25) }
-                            history.asReversed().take(limit).forEach { Card(it) }
-                            if (history.size > limit) HyperChip("显示更多", Modifier.fillMaxWidth()) { limit += 25 }
+                    AnimatedVisibility(pending.isNotEmpty(), enter = rowsEnter(), exit = rowsExit()) {
+                        Column {
+                            FoldableSectionHeader("未完成", "${pending.size} 项", expanded) { expanded = !expanded }
+                            RevealRows(expanded) {
+                                TaskRows(board.tasks, pending) { Card(it) }
+                            }
+                        }
+                    }
+                    AnimatedVisibility(history.isNotEmpty(), enter = rowsEnter(), exit = rowsExit()) {
+                        Column {
+                            FoldableSectionHeader("已完成与已过期", "${history.size} 项", historyOpen) { historyOpen = !historyOpen }
+                            RevealRows(historyOpen) {
+                                var limit by remember { mutableIntStateOf(25) }
+                                TaskRows(board.tasks.asReversed(), history.asReversed().take(limit)) { Card(it) }
+                                if (history.size > limit) HyperChip("显示更多", Modifier.fillMaxWidth()) { limit += 25 }
+                            }
                         }
                     }
                     if (!state.loading && !state.connected && !details) HyperChip("连接 Canvas 订阅", click = onOpenCanvasSettings)
@@ -279,14 +290,47 @@ internal fun NoticesPage(
     }
 }
 
+// Keep a moved row in its old slot only for the duration of its exit. Removed records
+// (including an account switch) disappear immediately. Never retain a copy of their contents.
+@Composable
+private fun TaskRows(all: List<TaskRow>, visible: List<TaskRow>, card: @Composable (TaskRow) -> Unit) {
+    val ids = visible.mapTo(hashSetOf()) { it.task.id }
+    val mounted = remember { mutableStateMapOf<String, Unit>() }
+    val firstLayout = remember { mutableStateOf(true) }
+    SideEffect { firstLayout.value = false }
+    Column {
+        for (row in all) {
+            val id = row.task.id
+            val show = id in ids
+            if (!show && id !in mounted) continue
+            key(id) {
+                val state = remember { MutableTransitionState(firstLayout.value) }
+                state.targetState = show
+                AnimatedVisibility(state, enter = rowsEnter(), exit = rowsExit()) {
+                    DisposableEffect(id) {
+                        mounted[id] = Unit
+                        onDispose { mounted.remove(id) }
+                    }
+                    Box(Modifier.pageInput(show).padding(top = 12.dp)) {
+                        card(row)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun rowsEnter() = expandVertically(Motion.settle(), expandFrom = Alignment.Top) + fadeIn(Motion.settle())
+private fun rowsExit() = shrinkVertically(Motion.release(), shrinkTowards = Alignment.Top) + fadeOut(Motion.release())
+
 @Composable
 private fun RevealRows(visible: Boolean, rows: @Composable () -> Unit) {
     AnimatedVisibility(
         visible,
-        enter = expandVertically(tween(220), expandFrom = Alignment.Top) + fadeIn(tween(170)),
-        exit = shrinkVertically(tween(180), shrinkTowards = Alignment.Top) + fadeOut(tween(125)),
+        enter = rowsEnter(),
+        exit = rowsExit(),
     ) {
-        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) { rows() }
+        Column(Modifier.fillMaxWidth().pageInput(visible), verticalArrangement = Arrangement.spacedBy(12.dp)) { rows() }
     }
 }
 
@@ -324,6 +368,8 @@ private fun NoticeRow(notice: NoticeEntity, onClick: () -> Unit, sources: String
     val actions = LocalNoticeActions.current
     val flag = actions.flag(notice)
     val selected = notice.identity in manager.selected || actions.reading == notice.identity
+    val highlight by animateFloatAsState(if (selected) .12f else 0f, Motion.release(), label = "通知选中")
+    val unread by animateFloatAsState(if (notice.isRead) 0f else 1f, Motion.release(), label = "未读标记")
     val description = buildString {
         if (!notice.isRead) append("未读，")
         append(notice.title)
@@ -335,7 +381,7 @@ private fun NoticeRow(notice: NoticeEntity, onClick: () -> Unit, sources: String
     Row(
         Modifier.fillMaxWidth()
             .background(scheme.surfaceContainer, RoundedCornerShape(20.dp))
-            .background(if (selected) scheme.primary.copy(alpha = .12f) else Color.Transparent, RoundedCornerShape(20.dp))
+            .background(scheme.primary.copy(alpha = highlight), RoundedCornerShape(20.dp))
             .pointerInput(notice.identity, notice.isRead) {
                 var distance = 0f
                 detectHorizontalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
@@ -351,7 +397,7 @@ private fun NoticeRow(notice: NoticeEntity, onClick: () -> Unit, sources: String
     ) {
         Box(
             Modifier.padding(top = 6.dp).size(7.dp).background(
-                if (notice.isRead) Color.Transparent else scheme.onSurface,
+                scheme.onSurface.copy(alpha = unread),
                 CircleShape,
             ),
         )
@@ -450,7 +496,7 @@ internal fun assignmentCompleted(
 private fun FoldableSectionHeader(title: String, count: String, expanded: Boolean, onToggle: () -> Unit) {
     val rotation by animateFloatAsState(
         if (expanded) 90f else 0f,
-        animationSpec = tween(150),
+        animationSpec = Motion.paging,
         label = "通知分组箭头",
     )
     Row(
@@ -482,7 +528,6 @@ private fun FoldableSectionHeader(title: String, count: String, expanded: Boolea
 @Composable
 internal fun AssignmentDetailPage(
     assignment: AssignmentEntity,
-    onSetCompleted: (Boolean) -> Unit,
     onClose: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
@@ -521,14 +566,14 @@ internal fun AssignmentDetailPage(
             Text("以上为 Canvas 原始信息，提醒采用下方的本机设置", style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
         }
         if (row != null) TaskSummary(row)
-        if (assignment.canMarkComplete()) {
+        if (row != null && assignment.canMarkComplete()) {
             if (assignment.locallyCompleted) {
                 Text("已在本机标记完成", color = Color(0xFF22A06B), style = fonts.footnote1)
             }
             HyperChip(
                 label = if (assignment.locallyCompleted) "撤销完成" else "标记完成",
                 action = if (assignment.locallyCompleted) ChipAction.Neutral else ChipAction.Primary,
-                click = { onSetCompleted(!assignment.locallyCompleted) },
+                click = { tasks.toggle(row) },
             )
             Text("仅在本机记录，不会向 Canvas 提交作业。", color = scheme.onSurfaceVariantSummary,
                 style = fonts.footnote1)

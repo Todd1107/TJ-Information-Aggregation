@@ -4,6 +4,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Easing
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -30,6 +32,13 @@ import top.yukonga.miuix.kmp.basic.Text
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+internal fun dockEasing(distance: Float, velocity: Float, durationMs: Int): Easing {
+    if (velocity * distance <= 0f) return FastOutSlowInEasing
+    // Initial Bézier slope in normalized time. Keep both control points inside the unit square.
+    val slope = velocity * durationMs / (1000f * distance)
+    return CubicBezierEasing(.22f, (.22f * slope).coerceAtMost(.9f), .28f, 1f)
+}
+
 // Map the four tab centres to 0..3 and clamp drags beyond either edge.
 internal fun dockPosition(fraction: Float): Float =
     (fraction * Section.entries.size - .5f).coerceIn(0f, Section.entries.lastIndex.toFloat())
@@ -48,40 +57,51 @@ fun Modifier.floatingSurface(): Modifier {
 internal fun CampusDock(layer: GraphicsLayer, pager: PagerState, ready: Boolean) {
     val scope = rememberCoroutineScope()
     var navigation by remember { mutableStateOf<Job?>(null) }
+    var velocity by remember { mutableFloatStateOf(0f) }
     var pressed by remember { mutableStateOf(false) }
     var draggedPosition by remember { mutableStateOf<Float?>(null) }
     val dark = isSystemInDarkTheme()
 
     fun select(index: Int) {
         val dragStart = draggedPosition
+        // Carry momentum across a second tap in the same direction, but never past a reversal.
+        val speed = if (dragStart == null) velocity else 0f
         navigation?.cancel()
         navigation = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 coroutineScope {
                     if (dragStart != null) {
                         launch {
-                            animate(dragStart, index.toFloat(), animationSpec = tween(180, easing = FastOutSlowInEasing)) { position, _ ->
+                            animate(dragStart, index.toFloat(), animationSpec = Motion.release()) { position, _ ->
                                 draggedPosition = position
                             }
                         }
                     }
                     pager.scroll {
                         val pages = pager.getOffsetDistanceInPages(index)
-                        if (abs(pages) < .001f) return@scroll
+                        if (abs(pages) < .001f) {
+                            with(pager) { updateCurrentPage(index) }
+                            return@scroll
+                        }
                         val pageStride = pager.layoutInfo.pageSize + pager.layoutInfo.pageSpacing
                         if (pageStride <= 0) return@scroll
                         with(pager) { updateTargetPage(index) }
                         var moved = 0f
-                        animate(
-                            initialValue = 0f,
-                            targetValue = pages * pageStride,
-                            animationSpec = tween((205 + abs(pages) * 80).toInt(), easing = FastOutSlowInEasing),
-                        ) { offset, _ -> moved += scrollBy(offset - moved) }
+                        val distance = pages * pageStride
+                        val duration = (205 + abs(pages) * 80).toInt()
+                        val easing = dockEasing(distance, speed, duration)
+                        animate(0f, distance, animationSpec = tween(duration, easing = easing)) { offset, v ->
+                            velocity = v
+                            moved += scrollBy(offset - moved)
+                        }
                         with(pager) { updateCurrentPage(index) }
                     }
                 }
             } finally {
-                if (navigation === coroutineContext[Job]) draggedPosition = null
+                if (navigation === coroutineContext[Job]) {
+                    draggedPosition = null
+                    velocity = 0f
+                }
             }
         }
         navigation?.start()
@@ -124,6 +144,7 @@ internal fun CampusDock(layer: GraphicsLayer, pager: PagerState, ready: Boolean)
                                     if (!dragging) {
                                         val previous = navigation
                                         navigation = null
+                                        velocity = 0f
                                         previous?.cancel()
                                         dragging = true
                                     }

@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.toddvibeslop.tjinformationaggregation.*
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -27,6 +28,32 @@ internal class Tasks(val inbox: Inbox, val edit: (Todo) -> Unit, val toggle: (Ta
 internal val LocalTasks = staticCompositionLocalOf<Tasks> { error("Missing tasks") }
 internal val todoSaver = Saver<Todo?, String>(save = { it?.let { t -> Json.encodeToString(t) } },
     restore = { Json.decodeFromString<Todo>(it) })
+
+@Composable
+internal fun CompletionDialog(row: TaskRow, dismiss: () -> Unit, confirm: () -> Unit) {
+    val task = row.task
+    val hint = when {
+        row.assignment != null -> "仅在本机标记，不会向 Canvas 提交作业。"
+        task.schedule() != null -> "完成后将从日程中移除，并停止提醒。"
+        else -> "完成后可在「已完成与已过期」中撤销。"
+    }
+    Dialog(onDismissRequest = dismiss) {
+        Column(Modifier.widthIn(max = 380.dp).fillMaxWidth()
+            .background(scheme.background, RoundedCornerShape(28.dp))
+            .verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("标记为完成？", style = fonts.title2, fontWeight = FontWeight.Medium,
+                color = scheme.onSurface, modifier = Modifier.semantics { heading() })
+            Text(task.title, style = fonts.body1, color = scheme.onSurface,
+                maxLines = 4, overflow = TextOverflow.Ellipsis)
+            Text(hint, style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                HyperChip("取消", Modifier.weight(1f), click = dismiss)
+                HyperChip("完成", Modifier.weight(1f), ChipAction.Primary, click = confirm)
+            }
+        }
+    }
+}
 
 @Composable
 internal fun TodoCard(row: TaskRow, now: Long, open: () -> Unit) {
