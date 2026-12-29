@@ -36,6 +36,7 @@ private fun allowedPage(uri: Uri): Boolean =
 @Composable
 internal fun CanvasSubscriptionsPage(onClose: () -> Unit, onSubscribe: (CanvasFeeds) -> Unit) {
     val context = LocalContext.current
+    com.toddvibeslop.tjinformationaggregation.school.web.ProtectSchoolWindow()
     val previous by produceState<CanvasFeeds?>(null) {
         value = com.toddvibeslop.tjinformationaggregation.notices.data.CanvasCredentialStore(context).load()?.feeds
     }
@@ -78,7 +79,7 @@ internal fun CanvasSubscriptionsPage(onClose: () -> Unit, onSubscribe: (CanvasFe
             loadUrl("${CanvasUrlPolicy.ORIGIN}/calendar")
         }
     }
-    com.toddvibeslop.tjinformationaggregation.school.web.SchoolAutoLogin(web)
+    com.toddvibeslop.tjinformationaggregation.school.web.SchoolAutoLogin(web, navigation = page)
     LaunchedEffect(finishedPage) {
         if (finishedPage > 0) withContext(Dispatchers.IO) { CookieManager.getInstance().flush() }
     }

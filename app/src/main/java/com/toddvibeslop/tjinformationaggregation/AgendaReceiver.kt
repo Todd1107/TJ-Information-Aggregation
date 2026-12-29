@@ -4,7 +4,7 @@ import android.app.*
 import android.appwidget.AppWidgetManager
 import android.content.*
 import android.os.Build
-import com.toddvibeslop.tjinformationaggregation.notices.Reminders
+import com.toddvibeslop.tjinformationaggregation.notices.*
 import com.toddvibeslop.tjinformationaggregation.school.data.RoomSchoolRepository
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
@@ -46,9 +46,18 @@ class AgendaReceiver : BroadcastReceiver() {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val lock = Mutex()
 
+        private val updates = kotlinx.coroutines.channels.Channel<Context>(kotlinx.coroutines.channels.Channel.CONFLATED)
+        init {
+            scope.launch {
+                for (app in updates) {
+                    delay(250)
+                    updates.tryReceive()
+                    refresh(app)
+                }
+            }
+        }
         fun enqueue(context: Context) {
-            val app = context.applicationContext
-            scope.launch { refresh(app) }
+            updates.trySend(context.applicationContext)
         }
 
         suspend fun refresh(context: Context) = withContext(Dispatchers.IO) {
@@ -63,6 +72,8 @@ class AgendaReceiver : BroadcastReceiver() {
             val alarm = context.getSystemService(AlarmManager::class.java)
             val pending = PendingIntent.getBroadcast(context, 51, Intent(context, AgendaReceiver::class.java),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val widgetTick = PendingIntent.getBroadcast(context, 52, Intent(context, AgendaReceiver::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val prefs = coursePrefs(context)
             val enabled = prefs.getBoolean("enabled", false) && Reminders.allowed(context)
             val widgets = widgetIds(context, AppWidgetManager.getInstance(context))
@@ -70,15 +81,14 @@ class AgendaReceiver : BroadcastReceiver() {
             if (!enabled) manager.cancelAllClasses()
             if (!enabled && widgets.isEmpty()) {
                 alarm.cancel(pending)
+                alarm.cancel(widgetTick)
                 return
             }
             val school = RoomSchoolRepository(context)
             val owner = school.accountKey.value
             val today = LocalDate.now(campusZone)
             val term = school.activeTerm.value
-            val base = school.currentTimetable()?.let { realScheduleDisplay(it, today) } ?: calendarScheduleDisplay(today, active = term)
-            val inbox = com.toddvibeslop.tjinformationaggregation.notices.readInbox(context)
-            val items = base.adjusted(planStore(context, owner, term.id).changes() + inbox.appointments).timeline()
+            val inbox = readInbox(context)
             val now = System.currentTimeMillis()
             var next = Long.MAX_VALUE
             if (enabled) {
@@ -86,43 +96,54 @@ class AgendaReceiver : BroadcastReceiver() {
                 val active = mutableSetOf<String>()
                 val sent = prefs.getStringSet("sent", emptySet()).orEmpty()
                 val channel = "lessons"
-                manager.createNotificationChannel(NotificationChannel(channel, "上课提醒", NotificationManager.IMPORTANCE_HIGH))
-                for (item in items) {
-                    if (item.start <= now) continue
-                    val target = item.alertTime(lead)
+                manager.createNotificationChannel(NotificationChannel(channel, "会议与讲座提醒", NotificationManager.IMPORTANCE_HIGH))
+                for (row in inbox.tasks) {
+                    val task = row.task
+                    val change = task.schedule() ?: continue
+                    val start = task.epoch ?: continue
+                    if (start <= now) continue
+                    val target = start - lead * 60_000L
                     if (target > now) {
                         next = minOf(next, target)
                         continue
                     }
-                    val tag = item.alertKey(owner)
+                    val tag = "class/$owner/$start/${change.id}"
                     if (active.add(tag) && tag !in sent) {
-                        val entry = item.entry
-                        val body = listOf(entry.time, entry.room).filter { it.isNotBlank() }.joinToString(" · ")
                         val note = Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_reminder)
-                            .setContentTitle("即将开始 · ${entry.title}").setContentText(body)
+                            .setContentTitle("${task.kind}即将开始").setContentText("${formatNoticeTime(start)} 开始，点按查看日程")
                             .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(scheduleIntent(context))
-                            .setAutoCancel(true).setTimeoutAfter(item.start-now).build()
+                            .setAutoCancel(true).setTimeoutAfter(start-now).build()
                         manager.notify(tag, 51, note)
                     }
                 }
                 manager.cancelAllClasses(active)
                 prefs.edit().putStringSet("sent", active).apply()
             }
-            if (widgets.isNotEmpty()) {
-                next = minOf(next, today.plusDays(1).atStartOfDay(campusZone).toInstant().toEpochMilli())
-                items.forEach {
-                    if (it.start > now) next = minOf(next, it.start)
-                    if (it.end > now) next = minOf(next, it.end)
-                }
-            }
             if (next == Long.MAX_VALUE) alarm.cancel(pending)
             else {
-                val scheduled = enabled && alarm.precise() && runCatching {
+                val scheduled = alarm.precise() && runCatching {
                     alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending)
                 }.isSuccess
-                if (!scheduled) alarm.setAndAllowWhileIdle(if (enabled) AlarmManager.RTC_WAKEUP else AlarmManager.RTC, next, pending)
+                if (!scheduled) alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending)
             }
-            if (widgets.isNotEmpty()) renderWidgets(context, widgets, items, now, today, inbox)
+            // Widget boundaries don't need to wake a sleeping device. Keep the user alert independent.
+            if (widgets.isEmpty()) alarm.cancel(widgetTick)
+            else {
+                val base = school.currentTimetable()?.let { realScheduleDisplay(it, today) } ?: calendarScheduleDisplay(today, active = term)
+                val items = base.adjusted(planStore(context, owner, term.id).changes() + inbox.appointments).timeline()
+                var tick = today.plusDays(1).atStartOfDay(campusZone).toInstant().toEpochMilli()
+                items.forEach {
+                    if (it.start > now) tick = minOf(tick, it.start)
+                    if (it.end > now) tick = minOf(tick, it.end)
+                }
+                if (R.layout.widget_overview in widgets.values) inbox.tasks.forEach { row ->
+                    val due = row.task.homeworkDue(now) ?: return@forEach
+                    tick = minOf(tick, due)
+                    if (due - now > 86400000L) tick = minOf(tick, due - 86400000L)
+                }
+                alarm.set(AlarmManager.RTC, tick, widgetTick)
+                renderWidgets(context, widgets, items, now, today, inbox)
+            }
         }
 
         private fun NotificationManager.cancelAllClasses(keep: Set<String> = emptySet()) {

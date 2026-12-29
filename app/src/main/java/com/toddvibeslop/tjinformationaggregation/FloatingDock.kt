@@ -75,7 +75,7 @@ internal fun CampusDock(layer: GraphicsLayer, pager: PagerState, ready: Boolean)
                         animate(
                             initialValue = 0f,
                             targetValue = pages * pageStride,
-                            animationSpec = tween((230 + abs(pages) * 105).toInt(), easing = FastOutSlowInEasing),
+                            animationSpec = tween((205 + abs(pages) * 80).toInt(), easing = FastOutSlowInEasing),
                         ) { offset, _ -> moved += scrollBy(offset - moved) }
                         with(pager) { updateCurrentPage(index) }
                     }

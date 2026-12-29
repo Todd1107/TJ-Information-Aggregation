@@ -5,7 +5,6 @@ import android.app.job.*
 import android.content.*
 import android.content.pm.PackageManager
 import android.os.Build
-import com.toddvibeslop.tjinformationaggregation.MainActivity
 import com.toddvibeslop.tjinformationaggregation.R
 import com.toddvibeslop.tjinformationaggregation.notices.data.*
 import java.time.*
@@ -54,6 +53,15 @@ internal object Reminders {
         }.distinct().sorted()
     }
 
+    internal fun homeworkTimes(item: Todo, now: Long, leads: List<Int>, quiet: Boolean): List<Long> {
+        val due = item.homeworkDue(now) ?: return emptyList()
+        if (leads.isEmpty()) return emptyList()
+        if (item.time != null) return reminderTimes(due, leads, quiet)
+        // Date-only submissions never acquire a fabricated precise deadline.
+        return listOf(LocalDate.parse(item.day).atTime(9, 0)
+            .atZone(com.toddvibeslop.tjinformationaggregation.campusZone).toInstant().toEpochMilli())
+    }
+
     internal data class DeadlinePlan(val tag: String, val passed: Long?, val next: Long)
 
     internal fun deadlinePlan(item: AssignmentEntity, now: Long, leads: List<Int>, quiet: Boolean): DeadlinePlan? {
@@ -81,8 +89,10 @@ internal object Reminders {
                 val active = mutableSetOf<String>()
                 val cancel = mutableSetOf<String>()
                 val changes = prefs.edit()
+                val activeCanvas = CanvasCredentialStore(context).load()?.accountKey
                 for (source in listOf(CANVAS_SOURCE_ID, ONE_SOURCE_ID)) {
                     for (account in dao.accounts(source)) {
+                        if (source == CANVAS_SOURCE_ID && account != activeCanvas) continue
                         if (source == ONE_SOURCE_ID && onePrefs(context).getString("account", null) != account) continue
                         val prefix = "$account/$source/"
                         val notices = dao.listNotices(source, account)
@@ -113,20 +123,20 @@ internal object Reminders {
                                 changes.putLong(tag, now).putInt(tag + "count", total)
                             }
                         }
-                        if (morning == now || !enabled || baseline || !prefs.getBoolean(source, true)) changes.putLong(prefix + "seen", newest)
+                        if (morning == now || !enabled || (baseline && account == key) || !prefs.getBoolean(source, true)) changes.putLong(prefix + "seen", newest)
                     }
                 }
                 if (enabled) {
                     val leads = listOf(24, 2, 1).filter { prefs.getBoolean("lead$it", it != 1) }
                     for (row in readInbox(context).tasks) {
                         val item = row.task
-                        val due = item.epoch ?: continue
-                        if (item.event || item.time == null || item.done || due <= now || leads.isEmpty()) continue
+                        val due = item.homeworkDue(now) ?: continue
+                        val times = homeworkTimes(item, now, leads, quiet)
+                        if (times.isEmpty()) continue
                         val account = row.assignment?.accountKey ?: DEVICE_ACCOUNT
                         val task = row.assignment?.let {
                             "$account/${it.sourceId}/due/${CanvasHtml.sha256(it.remoteId)}/$due"
                         } ?: "local/due/${item.id}/$due"
-                        val times = reminderTimes(due, leads, quiet)
                         val passed = times.lastOrNull { it <= now }
                         active.add(task)
                         val lastSent = prefs.getLong(task, 0L)
@@ -137,8 +147,10 @@ internal object Reminders {
                                 next = minOf(next, morning)
                             } else {
                                 if (!skip && morning == now) {
-                                    send(context, task, "deadline", "待办即将截止", item.title,
-                                        account, row.assignment?.remoteId, false)
+                                    val body = if (item.time == null) "今天截止，具体时间请查看原通知"
+                                        else "${formatNoticeTime(due)} 截止，点按查看待办"
+                                    send(context, task, "deadline", "作业即将截止", body,
+                                        account, row.assignment?.remoteId, false, due - now)
                                 }
                                 changes.putLong(task, passed)
                             }
@@ -159,7 +171,8 @@ internal object Reminders {
         }
 
     internal fun send(context: Context, tag: String, channel: String, title: String, body: String,
-                     account: String, id: String?, silent: Boolean) {
+                     account: String, id: String?, silent: Boolean, timeout: Long? = null) {
+        if (channel !in setOf("deadline", ONE_SOURCE_ID, CANVAS_SOURCE_ID)) return
         val manager = context.getSystemService(NotificationManager::class.java)
         val label = when (channel) {
             "deadline" -> "作业截止"
@@ -167,13 +180,14 @@ internal object Reminders {
             else -> "Canvas 公告"
         }
         manager.createNotificationChannel(NotificationChannel(channel, label, NotificationManager.IMPORTANCE_DEFAULT))
-        val intent = Intent(context, MainActivity::class.java).setAction("juji.$tag")
+        val intent = Intent().setClassName(context, context.packageName + ".ReminderTarget").setAction("juji.$tag")
             .putExtra("channel", channel).putExtra("account", account).putExtra("item", id)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val pending = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val note = Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_reminder)
             .setContentTitle(title).setContentText(body).setOnlyAlertOnce(silent)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).setContentIntent(pending)
+        if (timeout != null) note.setTimeoutAfter(timeout)
         if (allowed(context)) manager.notify(tag, 1, note.build())
     }
 }

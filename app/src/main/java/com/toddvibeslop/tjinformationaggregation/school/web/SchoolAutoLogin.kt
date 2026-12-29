@@ -17,11 +17,34 @@ import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import kotlin.coroutines.resume
 
+internal const val SMS_REQUIRED = "请完成短信或动态口令验证"
+internal const val CAPTCHA_REQUIRED = "请完成验证码"
+internal const val MANUAL_REQUIRED = "上次登录未确认，请手动验证"
+
+// Only an interrupted submission can be retried automatically, once, after a cooldown.
+// Challenges, explicit rejections and legacy attempts require a visible sign-in.
+internal fun canResumeLogin(reason: String?, count: Int, started: Long, now: Long): Boolean =
+    reason == "pending" && count == 1 && started > 0 && now - started >= 30 * 60_000L
+
 internal class SchoolLoginStore(context: Context) {
     private val file = EncryptedFileStore(context, "iam_login.v1", "juji_school_login")
     private val prefs = context.getSharedPreferences("iam_login_state", Context.MODE_PRIVATE)
     fun exists() = file.exists()
-    fun paused() = prefs.contains("attempt")
+    fun paused() = prefs.contains("attempt") && !canResumeLogin(prefs.getString("reason", null),
+        prefs.getInt("count", 0), prefs.getLong("started", 0), System.currentTimeMillis())
+
+    fun pauseMessage() = when (prefs.getString("reason", null)) {
+        "sms" -> SMS_REQUIRED
+        "captcha" -> CAPTCHA_REQUIRED
+        else -> MANUAL_REQUIRED
+    }
+
+    fun requireVerification(reason: String) {
+        if (reason !in setOf("sms", "captcha", "rejected")) return
+        if (prefs.getString("reason", null) != reason) {
+            prefs.edit().putBoolean("attempt", true).putString("reason", reason).apply()
+        }
+    }
 
     suspend fun save(account: String, password: String) = lock.withLock {
         require(account.isNotBlank() && password.isNotEmpty())
@@ -34,20 +57,22 @@ internal class SchoolLoginStore(context: Context) {
         prefs.edit().clear().apply()
     }
 
-    // A failed or interrupted attempt stays paused, including across process restarts.
+    // Record the attempt before the page can navigate or the process can be interrupted.
     suspend fun tryOnce(web: WebView, requested: Boolean): Boolean = lock.withLock {
         if ((paused() && !requested) || !isSchoolIdentityPage(web.url)) return false
         val secret = file.load() ?: return false
         if (!isSchoolIdentityPage(web.url)) return false
-        prefs.edit().putBoolean("attempt", true).apply()
+        prefs.edit().putBoolean("attempt", true).putString("reason", "pending")
+            .putLong("started", System.currentTimeMillis())
+            .putInt("count", if (requested) 1 else prefs.getInt("count", 0) + 1).apply()
         val quoted = JSONObject.quote(secret).replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
-        val result = web.checkLoginForm(quoted) == "sent"
-        if (!result) prefs.edit().clear().apply()
-        result
+        val result = web.checkLoginForm(quoted)
+        requireVerification(result)
+        result == "sent"
     }
 
     fun signedIn() {
-        if (paused()) prefs.edit().clear().apply()
+        if (prefs.contains("attempt")) prefs.edit().clear().apply()
     }
 
     private companion object { val lock = Mutex() }
@@ -61,6 +86,8 @@ private suspend fun WebView.checkLoginForm(payload: String = "null"): String =
                 if (location.origin !== 'https://iam.tongji.edu.cn' || window.top !== window) return 'origin';
                 const visible = e => e && e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden';
                 if ([...document.querySelectorAll('input[name=j_otpcode], input[autocomplete=one-time-code], #smsBtn1')].some(visible)) return 'sms';
+                if ([...document.querySelectorAll('[role=alert],.error,.alert-danger,#errorMsg')].some(e =>
+                    visible(e) && /密码错误|密码不正确|认证失败|登录失败|已锁定|账号或密码/.test(e.textContent))) return 'rejected';
                 const form = document.querySelector('form#authen1Form');
                 if (!form || form.method !== 'post') return 'form';
                 const target = new URL(form.action);
@@ -71,8 +98,8 @@ private suspend fun WebView.checkLoginForm(payload: String = "null"): String =
                 if (!user || !pass || !submit) return 'fields';
                 if (![user, pass, submit].every(visible)) return 'hidden';
                 if (submit.disabled) return 'disabled';
-                if (pass.value || user.value) return 'typed';
                 if (visible(form.querySelector('#j_checkcode'))) return 'captcha';
+                if (pass.value || user.value) return 'typed';
                 if (user.form !== form || pass.form !== form || submit.form !== form ||
                     submit.hasAttribute('formaction')) return 'owner';
                 const payload = $payload;
@@ -91,39 +118,47 @@ private suspend fun WebView.checkLoginForm(payload: String = "null"): String =
     }
 
 @Composable
-internal fun SchoolAutoLogin(web: WebView, retry: Int = 0): String {
+internal fun SchoolAutoLogin(web: WebView, retry: Int = 0, navigation: Any? = null): String {
     var status by remember(web) { mutableStateOf("") }
-    LaunchedEffect(web, retry) {
+    var attempted by remember(web, retry) { mutableStateOf(false) }
+    LaunchedEffect(web, retry, navigation) {
         val store = SchoolLoginStore(web.context)
-        if (!store.exists()) return@LaunchedEffect
-        var attempted = false
+        val saved = store.exists()
         repeat(90) {
-            delay(400)
+            delay(if (it < 12) 350L else 1000L)
             if (!isSchoolIdentityPage(web.url)) {
                 status = ""
+                if (navigation != null) return@LaunchedEffect
                 return@repeat
             }
             val result = web.checkLoginForm()
+            if (saved) store.requireVerification(result)
             status = when (result) {
-                "sms" -> "请完成短信或动态口令验证"
-                "ready" -> "正在自动登录"
+                "sms" -> SMS_REQUIRED
+                "rejected" -> "登录未通过，请检查账号或密码"
+                "ready" -> if (saved) "正在自动登录" else ""
                 "origin" -> "当前页面不支持自动登录"
                 "form" -> ""
                 "fields" -> "等待账号密码输入框"
                 "hidden" -> "请切换到密码登录"
                 "disabled" -> "登录按钮暂不可用"
                 "typed" -> "已有输入，请手动登录"
-                "captcha" -> "请完成验证码"
+                "captcha" -> CAPTCHA_REQUIRED
                 "target", "owner" -> "登录地址未通过检查"
                 else -> "等待统一认证页面"
             }
-            if (result == "ready") {
+            if (result in setOf("sms", "captcha", "rejected")) return@LaunchedEffect
+            if (saved && result == "ready") {
                 if (attempted || (store.paused() && retry == 0)) {
-                    status = "上次登录未确认，请手动验证"
+                    status = MANUAL_REQUIRED
                     return@LaunchedEffect
                 }
+                val requested = retry > 0 && !attempted
                 attempted = true
-                if (!store.tryOnce(web, requested = retry > 0)) {
+                if (!runCatching { store.tryOnce(web, requested) }.getOrElse {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    false
+                }) {
                     status = "未能自动填写，请手动登录"
                     return@LaunchedEffect
                 }
@@ -133,4 +168,31 @@ internal fun SchoolAutoLogin(web: WebView, retry: Int = 0): String {
         }
     }
     return status
+}
+
+// Overlapping enter/exit transitions must not briefly re-enable screenshots.
+private val protectedWindows = java.util.WeakHashMap<android.view.Window, Int>()
+
+@Composable
+internal fun ProtectSchoolWindow() {
+    val window = (androidx.compose.ui.platform.LocalView.current.context as? android.app.Activity)?.window ?: return
+    androidx.compose.runtime.DisposableEffect(window) {
+        val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
+        val existing = protectedWindows[window]
+        val manage = existing != null || window.attributes.flags and flag == 0
+        if (manage) {
+            protectedWindows[window] = (existing ?: 0) + 1
+            window.addFlags(flag)
+        }
+        onDispose {
+            if (manage) {
+                val count = (protectedWindows[window] ?: 1) - 1
+                if (count > 0) protectedWindows[window] = count
+                else {
+                    protectedWindows.remove(window)
+                    window.clearFlags(flag)
+                }
+            }
+        }
+    }
 }

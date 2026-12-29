@@ -55,7 +55,7 @@ internal fun isSchoolIdentityPage(url: String?): Boolean =
     url != null && com.toddvibeslop.tjinformationaggregation.school.web.SchoolWebPolicy.isAllowedNavigation(url) &&
         java.net.URI(url).host.equals("iam.tongji.edu.cn", ignoreCase = true)
 
-internal suspend fun readOneAnnouncements(web: WebView, target: NoticeEntity?, silent: Boolean = false): String {
+internal suspend fun readOneAnnouncements(web: WebView, target: NoticeEntity?, silent: Boolean = false, login: () -> String = { "" }): String {
     var identitySince = 0L
     val context = web.context.applicationContext
     val prefs = onePrefs(context)
@@ -74,14 +74,22 @@ internal suspend fun readOneAnnouncements(web: WebView, target: NoticeEntity?, s
     var emptySince = 0L
     var gotHome = false
     var redirected = false
-    while (page <= 5) {
+    // Limit work on an unexpectedly long list and never report truncated data as a complete sync.
+    val pageLimit = if (silent) 10 else 30
+    while (page <= pageLimit) {
         delay(350)
         val url = web.url?.substringBefore('?')?.substringBefore('#')
         // IAM can return to the workbench without interaction. Allow the redirect to finish first.
         if (silent && isSchoolIdentityPage(url)) {
             val elapsed = android.os.SystemClock.elapsedRealtime()
             if (identitySince == 0L) identitySince = elapsed
-            if (web.progress == 100 && elapsed - identitySince >= 10000L) return "需要登录"
+            val hint = login()
+            if (web.progress == 100 && hint in setOf(
+                com.toddvibeslop.tjinformationaggregation.school.web.SMS_REQUIRED,
+                com.toddvibeslop.tjinformationaggregation.school.web.CAPTCHA_REQUIRED,
+                com.toddvibeslop.tjinformationaggregation.school.web.MANUAL_REQUIRED,
+                "登录未通过，请检查账号或密码")) return hint
+            if (web.progress == 100 && elapsed - identitySince >= 15000L) return "需要登录"
             continue
         }
         identitySince = 0L
@@ -96,11 +104,12 @@ internal suspend fun readOneAnnouncements(web: WebView, target: NoticeEntity?, s
         }
         if (url != ONE_URL && url != ONE_LIST) continue
         val data = web.readPage() ?: continue
-        com.toddvibeslop.tjinformationaggregation.school.web.SchoolLoginStore(context).signedIn()
         val key = CanvasHtml.sha256("tongji_one:" + data.getString("account"))
+        if (silent && prefs.getString("account", key) != key) return "学校账号已变化，请重新刷新"
         if (account.isNotEmpty() && account != key) return "学校账号已变化，请重新刷新"
         account = key
         if (target != null && target.accountKey != key) return "当前学校账号与公告不匹配"
+        com.toddvibeslop.tjinformationaggregation.school.web.SchoolLoginStore(context).signedIn()
         if (data.has("pins")) {
             gotHome = true
             val list = data.getJSONArray("pins")
@@ -148,7 +157,7 @@ internal suspend fun readOneAnnouncements(web: WebView, target: NoticeEntity?, s
             break
         }
         require(count < total)
-        if (page == 5) break
+        if (page == pageLimit) break
         web.evaluateJavascript("if(location.origin==='https://1.tongji.edu.cn' && location.pathname==='/myAnnouncement') document.querySelector('main .btn-next')?.click()", null)
         page++
     }
@@ -167,11 +176,11 @@ internal suspend fun readOneAnnouncements(web: WebView, target: NoticeEntity?, s
         dao.upsertNotices(merged)
         dao.upsertSyncState(NoticeSyncEntity(ONE_SOURCE_ID, account, now,
             if (finished) now else previousState?.lastSuccessAtEpochMs,
-            if (finished) null else "PARTIAL", if (finished) null else "仅完成前 5 页"))
+            if (finished) null else "PARTIAL", if (finished) null else "仅完成前 $pageLimit 页"))
     }
     if (oldAccount != null && oldAccount != account) Reminders.clear(context, oldAccount)
     prefs.edit().putString("account", account).putLong("last", now).apply()
     com.toddvibeslop.tjinformationaggregation.AgendaReceiver.enqueue(context)
-    Reminders.refresh(context, account, previousState == null || previousState.lastSuccessAtEpochMs == null)
-    return if (finished) "已更新 ${items.size} 条" else "仅完成前 5 页"
+    Reminders.refresh(context, account, previousState == null)
+    return if (finished) "已更新 ${items.size} 条" else "仅完成前 $pageLimit 页"
 }

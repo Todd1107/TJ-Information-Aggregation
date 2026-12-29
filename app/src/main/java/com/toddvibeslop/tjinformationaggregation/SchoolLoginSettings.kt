@@ -34,7 +34,7 @@ internal fun SchoolLoginSettings(onLogin: () -> Unit) {
     SettingsSection("统一身份认证") {
         ActionCard("自动登录", when {
             !saved || !store.exists() -> "仅在本机加密保存账号和密码"
-            store.paused() -> "上次登录未确认，请手动认证或更新密码"
+            store.paused() -> store.pauseMessage()
             else -> "已开启 · 优先使用学校网页会话"
         }, action = if (saved && store.exists()) "管理" else "设置") {
             failed = false

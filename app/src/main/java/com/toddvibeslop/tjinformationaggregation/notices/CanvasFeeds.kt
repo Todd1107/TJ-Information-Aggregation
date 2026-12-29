@@ -39,6 +39,8 @@ data class CanvasFeeds(
         return raw.length <= 4096 && uri.scheme == "https" && uri.host == CanvasUrlPolicy.HOST &&
             uri.port in listOf(-1, 443) && uri.rawUserInfo == null && uri.fragment == null &&
             uri.path.startsWith("/feeds/") && uri.normalize().path == uri.path &&
+            uri.path.split('/').none { it == "." || it == ".." } &&
+            !Regex("%(?:2f|5c|25)", RegexOption.IGNORE_CASE).containsMatchIn(uri.rawPath) &&
             (uri.path.endsWith(suffix, true) || (suffix == ".rss" && uri.path.startsWith("/feeds/announcements/")))
     }
 }

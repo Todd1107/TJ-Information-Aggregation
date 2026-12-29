@@ -90,6 +90,40 @@ internal fun pushCategory(title: String, body: String): String {
 class CourseNotificationListener : NotificationListenerService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val activeKeys = mutableMapOf<String, String>()
+    private val handled = object : LinkedHashMap<String, String>(256, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 256
+    }
+    private var coursesLoaded = -60_000L
+    private var courseNames = emptyList<String>()
+    private val changes = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+
+    init {
+        scope.launch {
+            for (change in changes) {
+                kotlinx.coroutines.delay(450)
+                changes.tryReceive()
+                com.toddvibeslop.tjinformationaggregation.AgendaReceiver.enqueue(applicationContext)
+                try {
+                    if (Reminders.settings(applicationContext).getBoolean("enabled", false))
+                        Reminders.refresh(applicationContext)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // The records are already in Room. Rebuild on the next lifecycle refresh.
+                }
+            }
+        }
+    }
+
+    private suspend fun courses(): List<String> {
+        val now = SystemClock.elapsedRealtime()
+        if (now - coursesLoaded >= 60_000) {
+            courseNames = com.toddvibeslop.tjinformationaggregation.school.data.RoomSchoolRepository(applicationContext)
+                .currentTimetable()?.courses.orEmpty().map { it.name }
+            coursesLoaded = now
+        }
+        return courseNames
+    }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -149,23 +183,20 @@ class CourseNotificationListener : NotificationListenerService() {
     private fun capture(source: PushSource, sbn: StatusBarNotification): Boolean {
         val base = runCatching { deviceNotice(source, sbn.notification, sbn.postTime) }.getOrNull() ?: return false
         if (source.chat) {
-            val parts = runCatching { chatParts(sbn.notification, base) }.getOrNull() ?: return false
-            if (parts.isEmpty()) return false
             scope.launch {
                 try {
-                    val courses = com.toddvibeslop.tjinformationaggregation.school.data.RoomSchoolRepository(applicationContext)
-                        .currentTimetable()?.courses.orEmpty().map { it.name }
-                    val db = NoticesDatabase.get(applicationContext)
-                    var changed = false
+                    val parts = chatParts(sbn.notification, base).filterNot { handled.containsKey(it.remoteId) }
+                    if (parts.isEmpty()) return@launch
+                    val courses = courses()
                     for (part in parts) {
                         val day = java.time.Instant.ofEpochMilli(part.postedAtEpochMs)
                             .atZone(com.toddvibeslop.tjinformationaggregation.campusZone).toLocalDate()
                         if (recognize(part.body, day, part.title, part.author.orEmpty(), courses, chat = true) == null) continue
                         if (!hasNotificationAccess(applicationContext) || !pushSettings(applicationContext)
                                 .getBoolean(source.packageName, false)) break
-                        if (saveDeviceNotice(db, part)) changed = true
+                        if (saveDeviceNotice(NoticesDatabase.get(applicationContext), part)) changes.trySend(Unit)
+                        handled[part.remoteId] = part.contentHash
                     }
-                    if (changed) onNewMessages()
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -176,12 +207,14 @@ class CourseNotificationListener : NotificationListenerService() {
         }
         val id = activeKeys.getOrPut(sbn.key) { CanvasHtml.sha256(sbn.key + ":" + sbn.postTime) }
         val item = base.copy(remoteId = id)
-        val action = sbn.notification.contentIntent
+        val action = sbn.notification.contentIntent?.takeIf { it.creatorPackage == source.packageName }
         if (action == null) activeActions.remove(id) else activeActions[id] = action
         scope.launch {
             if (hasNotificationAccess(applicationContext) && pushSettings(applicationContext).getBoolean(source.packageName, false)) {
                 try {
-                    if (saveDeviceNotice(NoticesDatabase.get(applicationContext), item)) onNewMessages()
+                    if (handled[id] == item.contentHash) return@launch
+                    if (saveDeviceNotice(NoticesDatabase.get(applicationContext), item)) changes.trySend(Unit)
+                    handled[id] = item.contentHash
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -190,11 +223,6 @@ class CourseNotificationListener : NotificationListenerService() {
             }
         }
         return true
-    }
-
-    private suspend fun onNewMessages() {
-        com.toddvibeslop.tjinformationaggregation.AgendaReceiver.enqueue(applicationContext)
-        Reminders.refresh(applicationContext)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
@@ -257,7 +285,7 @@ internal fun chatParts(notification: Notification, base: NoticeEntity): List<Not
             it.groupValues[1].contains(Regex("时间|截止|地点|通知|作业|会议|讲座|安排|\\d$"))
         } else null
         val body = if (match != null) value.drop(match.value.length) else value
-        if (body.isBlank()) return null
+        if (body.isBlank() || sensitiveChat(group) || sensitiveChat(value) || sensitiveChat(author.orEmpty())) return null
         val sender = author ?: match?.groupValues?.get(1)
         val time = timestamp.takeIf { it > 0 } ?: base.postedAtEpochMs
         val stamp = if (chat.isEmpty()) java.time.Instant.ofEpochMilli(time)
@@ -295,7 +323,8 @@ internal var connected by mutableStateOf(false)
 private val activeActions = java.util.concurrent.ConcurrentHashMap<String, android.app.PendingIntent>()
 
 internal fun openDeviceNotice(context: Context, item: NoticeEntity): Boolean {
-    val action = activeActions[item.remoteId].takeIf { hasNotificationAccess(context) &&
+    if (PushSource.entries.none { it.packageName == item.courseId }) return false
+    val action = activeActions[item.remoteId]?.takeIf { it.creatorPackage == item.courseId && hasNotificationAccess(context) &&
         pushSettings(context).getBoolean(item.courseId, false) }
     if (action != null && runCatching { action.send() }.isSuccess) return true
     return com.toddvibeslop.tjinformationaggregation.openCourseApp(context, item.courseId)

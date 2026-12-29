@@ -40,12 +40,12 @@ internal class MessageSelection {
     }
 }
 
-internal suspend fun updateMessages(context: Context, flags: List<NoticeFlags>, items: List<NoticeEntity>, action: String) {
+internal suspend fun updateMessages(context: Context, items: List<NoticeEntity>, action: String) {
     val now = System.currentTimeMillis()
     val db = NoticesDatabase.get(context)
     val dao = db.noticeDao()
-    val byId = flags.associateBy { it.identity }
     db.withTransaction {
+        val byId = dao.currentFlags().associateBy { it.identity }
         for (item in items) {
             val old = byId[item.identity] ?: NoticeFlags(item.sourceId, item.accountKey, item.remoteId)
             when (action) {
@@ -55,7 +55,7 @@ internal suspend fun updateMessages(context: Context, flags: List<NoticeFlags>, 
             }
         }
     }
-    Reminders.refresh(context)
+    if (action == "已读" || action == "未读") Reminders.refresh(context)
 }
 
 @Composable

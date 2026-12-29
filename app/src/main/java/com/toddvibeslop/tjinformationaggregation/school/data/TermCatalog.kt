@@ -49,7 +49,9 @@ internal class TermCatalog(context: Context, private val owner: String) {
 internal data class ArchiveRow(val key: String, val title: String, val detail: String, val body: String, val date: Long, val task: Boolean)
 
 @Serializable
-internal data class TermArchive(val saved: Long, val rows: List<ArchiveRow>)
+internal data class TermArchive(
+    val saved: Long, val rows: List<ArchiveRow>, val appointments: List<Change> = emptyList(),
+)
 
 internal fun Term.containsDate(date: LocalDate) = date >= firstMondayDate() && date < firstMondayDate().plusWeeks(totalWeeks.toLong())
 
@@ -82,13 +84,20 @@ internal class LocalArchive(private val context: Context, val term: Term) {
         val exams = latest(ImportKind.EXAM.storageKey)?.let { json.decodeFromString<ExamSnapshot>(it.payloadJson) }
         val now = LocalDate.now(campusZone)
         return (classes?.let { realScheduleDisplay(it, now, exams) } ?: calendarScheduleDisplay(now, exams, term))
-            .adjusted(planStore(context, term.accountKey, term.id).changes())
+            .adjusted(planStore(context, term.accountKey, term.id).changes() + read()?.appointments.orEmpty())
     }
 
     // Capture only the active identities. Never copy feed URLs, session data or browser credentials.
     suspend fun capture() = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val rows = mutableListOf<ArchiveRow>()
+        val board = readInbox(context)
+        fun fromChat(item: NoticeEntity) = item.sourceId == DEVICE_SOURCE &&
+            PushSource.entries.any { it.chat && it.packageName == item.courseId }
+        val appointments = board.tasks.mapNotNull { row ->
+            row.task.schedule()?.takeIf { term.containsDate(LocalDate.parse(row.task.day)) &&
+                row.notices.none(::fromChat) }
+        }
         val notices = NoticesDatabase.get(context).noticeDao()
         val canvas = CanvasCredentialStore(context).load()?.accountKey
         val one = onePrefs(context).getString("account", null)
@@ -96,7 +105,7 @@ internal class LocalArchive(private val context: Context, val term: Term) {
         for ((source, account) in listOf(CANVAS_SOURCE_ID to canvas, ONE_SOURCE_ID to one, DEVICE_SOURCE to DEVICE_ACCOUNT)) {
             if (account == null) continue
             for (item in notices.listNotices(source, account)) {
-                if (!inside(item.postedAtEpochMs)) continue
+                if (!inside(item.postedAtEpochMs) || fromChat(item)) continue
                 rows += ArchiveRow(CanvasHtml.sha256("n/$source/$account/${item.remoteId}"), item.title,
                     listOf(item.platform(), item.courseName, formatNoticeTime(item.postedAtEpochMs),
                         if (item.isRead) "已读" else "未读").distinct().joinToString(" · "),
@@ -104,19 +113,22 @@ internal class LocalArchive(private val context: Context, val term: Term) {
             }
         }
         if (canvas != null) for (task in notices.listAssignments(CANVAS_SOURCE_ID, canvas)) {
-            val date = task.dueAtEpochMs ?: task.firstSeenAtEpochMs
+            val local = board.byAssignment[canvas to task.remoteId]?.task
+            val date = if (local == null) task.dueAtEpochMs ?: task.firstSeenAtEpochMs
+                else local.epoch ?: task.firstSeenAtEpochMs
             if (!inside(date)) continue
             val due = when {
-                task.dueAtEpochMs == null -> "无截止日期"
+                local?.day != null -> local.day + (local.time?.let { " $it" } ?: "") + " 截止"
+                local != null || task.dueAtEpochMs == null -> "无截止日期"
                 task.submissionTypes == "date_only" -> formatNoticeTime(date).substringBefore(" ") + " 截止"
                 else -> formatNoticeTime(date) + " 截止"
             }
-            val status = if (assignmentCompleted(task, now)) "已完成" else assignmentSubmissionLabel(task, now) ?: "提交状态未知"
-            rows += ArchiveRow(CanvasHtml.sha256("a/$canvas/${task.remoteId}"), task.title,
+            val status = if (local?.done ?: assignmentCompleted(task, now)) "已完成" else assignmentSubmissionLabel(task, now) ?: "提交状态未知"
+            rows += ArchiveRow(CanvasHtml.sha256("a/$canvas/${task.remoteId}"), local?.title ?: task.title,
                 "${task.courseName} · $due · $status", task.description, date, true)
         }
         db.withTransaction {
-            val dump = TermArchive(now, mergeArchive(read()?.rows.orEmpty(), rows))
+            val dump = TermArchive(now, mergeArchive(read()?.rows.orEmpty(), rows), appointments)
             dao.clearArchive(term.sourceId, term.accountKey, term.id)
             archiveParts(Json.encodeToString(dump)).forEachIndexed { i, part ->
                 dao.insert(SnapshotEntity(term.sourceId, term.accountKey, term.id, "archive", i + 1L, part, now))

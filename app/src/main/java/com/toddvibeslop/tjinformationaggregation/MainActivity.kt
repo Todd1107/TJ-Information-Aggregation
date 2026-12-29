@@ -98,9 +98,17 @@ import top.yukonga.miuix.kmp.theme.lightColorScheme
 
 class MainActivity : ComponentActivity() {
     private var destination by mutableStateOf<android.content.Intent?>(null)
+    // Only our immutable reminder PendingIntent can enter the private alias with row identifiers.
+    private fun internalDestination(source: android.content.Intent): android.content.Intent? = when {
+        source.component?.className == "$packageName.ReminderTarget" -> source
+        source.action == "juji.tasks" -> android.content.Intent("juji.tasks").putExtra("channel", "deadline")
+        source.action == "juji.schedule" -> android.content.Intent("juji.schedule")
+        else -> null
+    }
+
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        destination = intent
+        destination = internalDestination(intent)
     }
 
     override fun onResume() {
@@ -131,7 +139,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.auto(transparent, transparent),
         )
         window.isNavigationBarContrastEnforced = false
-        destination = intent
+        destination = internalDestination(intent)
         setContent { CampusApp(schoolFactory, destination) { destination = null } }
     }
 }
@@ -243,14 +251,13 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         var site by remember { mutableStateOf<CampusLink?>(null) }
         var original by remember { mutableStateOf<NoticeEntity?>(null) }
         var selectedNoticeId by rememberSaveable { mutableStateOf<Triple<String, String, String>?>(null) }
-        val allNotices = remember(noticesState.notices, deviceNotices, schoolNotices) {
-            noticesState.notices + deviceNotices + schoolNotices.orEmpty()
-        }
+        val inboxNotices = remember(noticesState.notices, deviceNotices) { noticesState.notices + deviceNotices }
+        val allNotices = remember(inboxNotices, schoolNotices) { inboxNotices + schoolNotices.orEmpty() }
         val selectedNotice = allNotices.firstOrNull { it.identity == selectedNoticeId }
         val courses = remember(timetable) { timetable?.courses.orEmpty().map { it.name } }
         val board = key(store, account, noticesState.syncState?.accountKey) {
-            val result by produceState(Inbox(), allNotices, noticesState.assignments, courses, edits, today) {
-                value = withContext(Dispatchers.Default) { inbox(allNotices, noticesState.assignments, courses, edits) }
+            val result by produceState(Inbox(), inboxNotices, noticesState.assignments, courses, edits, today) {
+                value = withContext(Dispatchers.Default) { inbox(inboxNotices, noticesState.assignments, courses, edits) }
             }
             result
         }
@@ -259,10 +266,10 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         }
         fun markRead(item: NoticeEntity, read: Boolean) {
             scope.launch {
-                for (entry in grouped[item.identity] ?: listOf(item))
-                    localDao?.setRead(entry.sourceId, entry.accountKey, entry.remoteId, read,
-                    if (read) System.currentTimeMillis() else null)
-                if (item.sourceId != DEVICE_SOURCE) Reminders.refresh(context)
+                val group = grouped[item.identity] ?: listOf(item)
+                if (group.any { it.isRead != read }) {
+                    updateMessages(context, group, if (read) "已读" else "未读")
+                }
             }
         }
         var selectedAssignmentId by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
@@ -324,8 +331,11 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         }
         val plan = remember(basePlan, changes, board.appointments) { basePlan.adjusted(changes + board.appointments) }
         val display = plan.takeIf { loadedPlan != null || plan.changes.isNotEmpty() }
-        LaunchedEffect(snapshots, changes, term, noticesState.assignments) {
-            if (snapshots != null) AgendaReceiver.refresh(context)
+        LaunchedEffect(snapshots, changes, term) {
+            if (snapshots != null) AgendaReceiver.enqueue(context)
+        }
+        LaunchedEffect(term, courses, snapshots != null) {
+            if (snapshots != null && Reminders.settings(context).getBoolean("enabled", false)) Reminders.refresh(context)
         }
         ReportDrawnWhen { schedule is ScheduleStartup.Ready }
         var subscriptionsOpen by remember { mutableStateOf(false) }
@@ -353,11 +363,14 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         val actions = NoticeActions(schoolNotices.orEmpty(), flags, channel, words, captureBackdrop, oneStatus,
             reading = selectedNotice?.identity.takeIf { split },
             onUpdated = { account = oneSettings.getString("account", null) }, onSchool = {
-            original = it
-            site = CampusLink("教务公告", "1 系统", ONE_URL)
+            if (it == null && oneStatus.waiting) oneStatus.present = true
+            else {
+                original = it
+                site = CampusLink("教务公告", "1 系统", ONE_URL)
+            }
         }, onChange = { items, action ->
             scope.launch {
-                updateMessages(context, flags, items.flatMap { grouped[it.identity] ?: listOf(it) }, action)
+                updateMessages(context, items.flatMap { grouped[it.identity] ?: listOf(it) }, action)
             }
         })
         CompositionLocalProvider(LocalNoticeActions provides actions, LocalPlan provides plan,
@@ -366,7 +379,6 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                 else editing = change
             }) {
         Box(Modifier.fillMaxSize().background(scheme.background)) {
-            if (schedule is ScheduleStartup.Ready) OneRefresh(actions, showCard = false)
             val profilePane: @Composable () -> Unit = {
                 SecondaryPage(visible = manageOpen) {
                     NotificationSettings(noticesState, deviceNotices, onClose = { if (profileRoute == ProfileRoute.Notifications) profileRoute = null },
@@ -396,6 +408,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                                 account?.let { Reminders.clear(context, it) }
                                 oneSettings.edit().clear().apply()
                                 account = null
+                                oneStatus.finish()
                                 oneStatus.status = ""
                                 oneStatus.last = 0L
                                 scope.launch {
@@ -545,6 +558,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
             SecondaryDestination(webTask, "学校网页") { purpose ->
                 SchoolWebScreen(purpose, viewModel, onClose = { webTask = null })
             }
+            if (schedule is ScheduleStartup.Ready) OneRefresh(actions)
         }
         }
     }
@@ -558,10 +572,10 @@ private sealed interface ScheduleStartup {
 }
 
 private fun secondaryEnter() =
-    slideInHorizontally(Motion.settle()) { it / 2 } + fadeIn(Motion.settle())
+    slideInHorizontally(Motion.settle()) { it / 4 } + fadeIn(Motion.settle())
 
 private fun secondaryExit() =
-    slideOutHorizontally(Motion.release()) { it / 2 } + fadeOut(Motion.release())
+    slideOutHorizontally(Motion.release()) { it / 4 } + fadeOut(Motion.release())
 
 @Composable
 internal fun <T : Any> SecondaryDestination(page: T?, label: String, content: @Composable (T) -> Unit) {

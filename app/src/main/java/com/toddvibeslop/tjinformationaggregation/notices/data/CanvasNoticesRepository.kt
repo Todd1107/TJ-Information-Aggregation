@@ -1,6 +1,7 @@
 package com.toddvibeslop.tjinformationaggregation.notices.data
 
 import android.content.Context
+import com.toddvibeslop.tjinformationaggregation.notices.CanvasHtml
 import com.toddvibeslop.tjinformationaggregation.notices.assignmentDetails
 import com.toddvibeslop.tjinformationaggregation.notices.Reminders
 import com.toddvibeslop.tjinformationaggregation.notices.CanvasFeeds
@@ -101,22 +102,35 @@ class CanvasNoticesRepository(
     suspend fun refreshSubscriptions() = mutex.withLock {
         val credential = credentialStore.load() ?: return@withLock
         val feeds = credential.feeds ?: return@withLock
-        syncFeeds(credential, feeds)
+        val last = dao.syncState(CANVAS_SOURCE_ID, credential.accountKey)?.lastSuccessAtEpochMs
+        if (last != null && now() - last in 0L until 30 * 60_000L) return@withLock
+        syncFeeds(credential, feeds, scheduled = true)
     }
 
-    private suspend fun syncFeeds(credential: CanvasCredential, feeds: CanvasFeeds): CanvasSyncOutcome {
+    private val feedVersions by lazy { context.getSharedPreferences("rss_versions", Context.MODE_PRIVATE) }
+
+    private suspend fun syncFeeds(credential: CanvasCredential, feeds: CanvasFeeds, scheduled: Boolean = false): CanvasSyncOutcome {
         val key = credential.accountKey
         val previous = dao.syncState(CANVAS_SOURCE_ID, key) ?: NoticeSyncEntity(CANVAS_SOURCE_ID, key)
         val nowMs = now()
         val transport = UrlConnectionCanvasHttpTransport()
         val announcements = mutableListOf<CanvasIncomingNotice>()
+        // Validators are committed only after the corresponding Room transaction succeeds.
+        val versions = mutableMapOf<String, Long>()
         var successful = 0
         val calendar = withContext(Dispatchers.IO) {
             feeds.validate()
             for (course in feeds.courses) {
                 ensureActive()
                 try {
-                    announcements += CanvasFeedParser.announcements(transport.readFeed(course.url), course)
+                    val id = CanvasHtml.sha256("$key|${course.url}")
+                    val since = if (scheduled && nowMs - feedVersions.getLong("checked$id", 0) in 0L until 86400000L)
+                        feedVersions.getLong(id, 0L) else 0L
+                    val response = transport.readFeed(course.url, since)
+                    response.text?.let {
+                        announcements += CanvasFeedParser.announcements(it, course)
+                        versions[id] = response.modified.coerceIn(0L, nowMs)
+                    }
                     successful++
                 } catch (error: Exception) {
                     if (error is CancellationException) throw error
@@ -124,7 +138,7 @@ class CanvasNoticesRepository(
             }
             ensureActive()
             try {
-                CanvasFeedParser.calendar(transport.readFeed(feeds.calendar), feeds.courses)
+                CanvasFeedParser.calendar(requireNotNull(transport.readFeed(feeds.calendar).text), feeds.courses)
             } catch (error: Exception) {
                 if (error is CancellationException) throw error
                 null
@@ -166,6 +180,12 @@ class CanvasNoticesRepository(
                 cooldownUntilEpochMs = null,
             ))
         }
+        if (versions.isNotEmpty()) feedVersions.edit().apply {
+            versions.forEach { (id, modified) ->
+                putLong(id, modified)
+                putLong("checked$id", nowMs)
+            }
+        }.apply()
         if (anySuccess) com.toddvibeslop.tjinformationaggregation.AgendaReceiver.enqueue(context)
         if (anySuccess) Reminders.refresh(context, key, previous.lastSuccessAtEpochMs == null)
         return CanvasSyncOutcome(anySuccess, report)
@@ -184,7 +204,9 @@ class CanvasNoticesRepository(
         if (key != null) deleteAccountData(key)
         CanvasFeedJob.cancel(context)
         credentialStore.clear()
+        feedVersions.edit().clear().apply()
         _accountKey.value = null
+        Reminders.refresh(context)
         com.toddvibeslop.tjinformationaggregation.AgendaReceiver.enqueue(context)
     }
 
@@ -210,7 +232,10 @@ class CanvasNoticesRepository(
                 return@withLock false
             }
             val saved = dao.setAssignmentCompletion(CANVAS_SOURCE_ID, assignment.accountKey, assignment.remoteId, completed) == 1
-            if (saved) Reminders.refresh(context)
+            if (saved) {
+                com.toddvibeslop.tjinformationaggregation.AgendaReceiver.enqueue(context)
+                Reminders.refresh(context)
+            }
             saved
         }
 

@@ -31,13 +31,13 @@ internal val chipHeight = 44.dp
 
 object Motion {
     fun <T> touch() = folmeSpring<T>(damping = .9f, response = .16f)
-    fun <T> release() = folmeSpring<T>(damping = .8f, response = .28f)
+    fun <T> release() = folmeSpring<T>(damping = .92f, response = .255f)
     // Match the settling behaviour of Miuix Dialog and BottomSheet respectively.
     fun <T> settle() = folmeSpring<T>(damping = .9f, response = .30f)
     // Pager animates a full screen in pixels and consumes taps until the spring settles.
     val title = folmeSpring<Float>(damping = .97f, response = .185f)
     val paging = folmeSpring<Float>(damping = .96f, response = .285f)
-    val menu = folmeSpring<Float>(damping = .79f, response = .335f)
+    val menu = folmeSpring<Float>(damping = .88f, response = .31f)
     val menuReturn = folmeSpring<Float>(damping = .82f, response = .265f)
 
     // Keep the lift ahead of the expanding surface. Continue past rest with

@@ -133,14 +133,14 @@ internal fun EditTodo(initial: Todo, close: () -> Unit, save: (Todo?) -> Unit) {
             invalid -> "请选择同一天内晚于开始的结束时间"
             item.event && (item.day == null || item.time == null) -> "补齐日期和开始时间后同步至日程"
             item.event && plan.week(day) !in 1..plan.totalWeeks -> "日期不在当前学期内，仅保留在待办中"
-            item.event -> "未完成时同步至日程，提醒跟随「上课提醒」设置"
+            item.event -> "未完成时同步至日程，提醒跟随「会议与讲座提醒」设置"
             row?.assignment != null -> "本机修改不会提交作业或更改 Canvas 原始信息"
             else -> "可暂不设置时间，稍后补充"
         }
         Text(hint, color = scheme.onSurfaceVariantSummary, style = fonts.body2)
         HyperChip("保存", Modifier.fillMaxWidth(), ChipAction.Primary, enabled = item.title.isNotBlank() && !invalid) {
-            save(item.copy(title = item.title.trim(), edited = true, dismissed = false,
-                end = item.end.takeIf { item.event }, done = row?.task?.done ?: item.done))
+            save(item.copy(title = item.title.trim(), end = item.end.takeIf { item.event },
+                done = row?.task?.done ?: item.done).savedOver(initial))
         }
         if (existing && row?.assignment == null) {
             var confirm by remember { mutableStateOf(false) }

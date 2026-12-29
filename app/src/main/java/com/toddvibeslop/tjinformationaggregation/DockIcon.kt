@@ -27,14 +27,21 @@ internal fun DockIcon(section: Section, ink: Color) {
                 }
                 Section.Notices -> {
                     drawPath(Path().apply {
-                        moveTo(12f, 3f)
-                        cubicTo(4f, 3f, 7f, 12f, 3.8f, 15.5f)
-                        quadraticTo(2.6f, 18f, 6f, 18f)
-                        lineTo(18f, 18f)
-                        quadraticTo(21.4f, 18f, 20.2f, 15.5f)
-                        cubicTo(17f, 12f, 20f, 3f, 12f, 3f)
+                        moveTo(7f, 3.5f)
+                        lineTo(17f, 3.5f)
+                        quadraticTo(21.5f, 3.5f, 21.5f, 8f)
+                        lineTo(21.5f, 14f)
+                        quadraticTo(21.5f, 18.5f, 17f, 18.5f)
+                        lineTo(12f, 18.5f)
+                        lineTo(7.5f, 21.5f)
+                        lineTo(7.5f, 18.5f)
+                        quadraticTo(2.5f, 18.5f, 2.5f, 14f)
+                        lineTo(2.5f, 8f)
+                        quadraticTo(2.5f, 3.5f, 7f, 3.5f)
+                        close()
                     }, ink, style = pen)
-                    drawArc(ink, 40f, 100f, false, Offset(9f, 15.5f), Size(6f, 6f), style = pen)
+                    line(8f, 11f, 10.8f, 13.8f)
+                    line(10.8f, 13.8f, 16f, 8.5f)
                 }
                 Section.More -> for (i in 0..3) {
                     drawRoundRect(ink, Offset(3f + i % 2 * 10.5f, 3f + i / 2 * 10.5f),

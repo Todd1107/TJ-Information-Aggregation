@@ -115,6 +115,7 @@ internal fun SchoolWebScreen(
     var extractionToken by remember { mutableStateOf<Long?>(null) }
     val importState by viewModel.importState.collectAsState()
 
+    ProtectSchoolWindow()
     val webView = remember {
         WebView(context).apply {
             setBackgroundColor(android.graphics.Color.WHITE)
@@ -253,7 +254,7 @@ internal fun SchoolWebScreen(
         if (webView.canGoBack()) webView.goBack() else close()
     }
 
-    val automatic = if (site == null || one) SchoolAutoLogin(webView, loginRetry) else ""
+    val automatic = if (site == null || one) SchoolAutoLogin(webView, loginRetry, currentUrl) else ""
     val atLogin = com.toddvibeslop.tjinformationaggregation.notices.isSchoolIdentityPage(currentUrl)
 
     LaunchedEffect(pageGeneration) {

@@ -120,10 +120,16 @@ internal fun SearchPage(notices: List<NoticeEntity>, assignments: List<Assignmen
     val input = remember { FocusRequester() }
     val tasks = LocalTasks.current
     val index = remember(notices, assignments, tasks.inbox) {
-        (notices.map { SearchHit(it.platform(), it.courseName, it.title,
-            listOfNotNull(it.author, it.summary, it.body).joinToString(" "), it.postedAtEpochMs, notice = it) } +
-            assignments.map { SearchHit("Canvas", it.courseName, it.title, it.description, it.dueAtEpochMs, task = it) } +
-            tasks.inbox.tasks.map { it.task }.filter { it.local || it.edited }.map {
+        (notices.map { notice ->
+            val task = tasks.inbox.byNotice[notice.identity]?.task
+            SearchHit(notice.platform(), notice.courseName, task?.title ?: notice.title,
+                listOfNotNull(notice.title, notice.author, notice.summary, notice.body, task?.note, task?.place)
+                    .joinToString(" "), task?.epoch ?: notice.postedAtEpochMs, notice = notice)
+        } + assignments.map { a ->
+            val t = tasks.inbox.byAssignment[a.accountKey to a.remoteId]?.task
+            SearchHit("Canvas", a.courseName, t?.title ?: a.title, listOfNotNull(a.title, a.description,
+                t?.place, t?.note).joinToString(" "), if (t == null) a.dueAtEpochMs else t.epoch, task = a)
+        } + tasks.inbox.tasks.map { it.task }.filter { it.local }.map {
                 SearchHit("本机待办", it.kind, it.title, it.note + " " + it.place, it.epoch, todo = it)
             })
             .sortedByDescending { it.date }

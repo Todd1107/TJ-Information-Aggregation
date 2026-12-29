@@ -58,12 +58,13 @@ internal fun WidgetPage(plan: ScheduleDisplay, close: () -> Unit) {
             check(true)
         }
     }
-    val cards by produceState<Map<Int, RemoteViews>>(emptyMap(), plan) {
+    val inbox = com.toddvibeslop.tjinformationaggregation.notices.LocalTasks.current.inbox
+    val cards by produceState<Map<Int, RemoteViews>>(emptyMap(), plan, inbox) {
         while (true) {
             value = withContext(Dispatchers.IO) {
                 val result = mutableMapOf<Int, RemoteViews>()
                 renderWidgets(context, widgetTypes.values.associateWith { it }, plan.timeline(),
-                    System.currentTimeMillis(), LocalDate.now(campusZone)) { layout, views -> result[layout] = views }
+                    System.currentTimeMillis(), LocalDate.now(campusZone), inbox) { layout, views -> result[layout] = views }
                 result
             }
             kotlinx.coroutines.delay(60000)

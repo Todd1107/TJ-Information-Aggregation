@@ -1,5 +1,12 @@
 package com.toddvibeslop.tjinformationaggregation.notices
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -96,7 +103,7 @@ internal fun NoticesPage(
     }
     var details by rememberSaveable { mutableStateOf(false) }
     var scanned by remember { mutableStateOf(false) }
-    val refreshing = state.syncing || one.refresh
+    val refreshing = state.syncing || (one.refresh && !one.waiting)
     LaunchedEffect(scanned, refreshing) {
         if (scanned && !refreshing) {
             delay(3200)
@@ -138,6 +145,7 @@ internal fun NoticesPage(
                 val label = when {
                     refreshing -> "正在刷新"
                     details -> "收起同步详情"
+                    one.needsUser -> "1 系统待验证"
                     partial -> "部分来源需检查"
                     scanned -> "已请求补读"
                     else -> "同步详情"
@@ -146,14 +154,16 @@ internal fun NoticesPage(
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(label, color = if (partial && !refreshing) scheme.primary else scheme.onSurfaceVariantSummary,
                         style = fonts.footnote1)
-                    Icon(MiuixIcons.ChevronForward, null, Modifier.size(16.dp).rotate(if (details) -90f else 90f),
+                    val angle by animateFloatAsState(if (details) -90f else 90f, Motion.paging, label = "同步详情")
+                    Icon(MiuixIcons.ChevronForward, null, Modifier.size(16.dp).rotate(angle),
                         tint = scheme.onSurfaceVariantSummary)
                 }
                 Box(Modifier.size(44.dp).background(scheme.surfaceContainer, CircleShape).press(enabled = !refreshing) {
                     scanned = true
                     refreshDeviceNotices(context)
                     if (state.connected) onSync()
-                    if (onePrefs(context).contains("account")) {
+                    if (one.needsUser) details = true
+                    else if (onePrefs(context).contains("account")) {
                         if (one.online) one.refresh = true else {
                             one.retryOnReconnect = true
                             one.status = "等待网络连接"
@@ -165,11 +175,14 @@ internal fun NoticesPage(
                 }
                 if (tab == 0) HyperChip("添加", icon = Icons.Filled.Add, action = ChipAction.Primary) { tasks.edit(Todo()) }
             }
-            if (details) {
+            if (one.needsUser) {
+                ActionCard("1 系统", one.status, "去验证") { actions.onSchool(null) }
+            }
+            RevealRows(details) {
                 Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(20.dp))) {
                     ActionCard("Canvas", canvasHealth(state), if (state.connected) "管理" else "连接", onClick = onOpenCanvasSettings)
-                    ActionCard("1 系统", one.status.ifBlank { if (one.last > 0) "上次更新 " + formatNoticeTime(one.last) else "尚未连接" },
-                        "打开") { one.checkedLogin = false; actions.onSchool(null) }
+                    if (!one.needsUser) ActionCard("1 系统", one.status.ifBlank { if (one.last > 0) "上次更新 " + formatNoticeTime(one.last) else "尚未连接" },
+                        "打开") { actions.onSchool(null) }
                     val access = hasNotificationAccess(context)
                     for (source in PushSource.entries) {
                         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -183,78 +196,97 @@ internal fun NoticesPage(
                 }
                 state.message?.let { NoticeMessageCard(it, onDismissMessage) }
             }
-            if (tab == 0) {
-                var historyOpen by rememberSaveable { mutableStateOf(false) }
-                var expanded by rememberSaveable { mutableStateOf(true) }
-                @Composable fun Card(row: TaskRow) {
-                    key(row.task.id) {
-                        TodoCard(row, now) {
-                            when {
-                                row.assignment != null -> onOpenAssignment(row.assignment.remoteId)
-                                row.notices.isNotEmpty() -> onOpenNotice(row.notices.last())
-                                else -> tasks.edit(row.task)
+            val reveal = remember(tab) { Animatable(0f) }
+            LaunchedEffect(reveal) { reveal.animateTo(1f, tween(190)) }
+            Column(Modifier.fillMaxWidth().graphicsLayer {
+                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.ModulateAlpha
+                alpha = .65f + .35f * reveal.value
+                translationY = (1f - reveal.value) * 7.dp.toPx()
+            }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (tab == 0) {
+                    var historyOpen by rememberSaveable { mutableStateOf(false) }
+                    var expanded by rememberSaveable { mutableStateOf(true) }
+                    @Composable fun Card(row: TaskRow) {
+                        key(row.task.id) {
+                            TodoCard(row, now) {
+                                when {
+                                    row.assignment != null -> onOpenAssignment(row.assignment.remoteId)
+                                    row.notices.isNotEmpty() -> onOpenNotice(row.notices.last())
+                                    else -> tasks.edit(row.task)
+                                }
                             }
                         }
                     }
-                }
-                if (pending.isEmpty() && !state.loading) NoticeInfoCard("暂无待办", "点击添加，或从通知详情转为待办。")
-                if (pending.isNotEmpty()) {
-                    FoldableSectionHeader("未完成", "${pending.size} 项", expanded) { expanded = !expanded }
-                    if (expanded) pending.forEach { Card(it) }
-                }
-                if (history.isNotEmpty()) {
-                    FoldableSectionHeader("已完成与已过期", "${history.size} 项", historyOpen) { historyOpen = !historyOpen }
-                    if (historyOpen) {
-                        var limit by remember { mutableIntStateOf(25) }
-                        history.asReversed().take(limit).forEach { Card(it) }
-                        if (history.size > limit) HyperChip("显示更多", Modifier.fillMaxWidth()) { limit += 25 }
+                    if (pending.isEmpty() && !state.loading) NoticeInfoCard("暂无待办", "点击添加，或从通知详情转为待办。")
+                    if (pending.isNotEmpty()) {
+                        FoldableSectionHeader("未完成", "${pending.size} 项", expanded) { expanded = !expanded }
+                        RevealRows(expanded) { pending.forEach { Card(it) } }
                     }
-                }
-                if (!state.loading && !state.connected && !details) HyperChip("连接 Canvas 订阅", click = onOpenCanvasSettings)
-            } else key(tab) {
-                val school = tab == 2
-                val groups = if (school) actions.school.map { listOf(it) } else board.messages
-                val representatives = groups.associateBy { group ->
-                    group.lastOrNull { actions.flag(it)?.savedAt != null } ?: group.last()
-                }
-                val current = representatives.map { (item, group) -> item.copy(isRead = group.all { it.isRead }) }
-                val byId = representatives.entries.associate { it.key.identity to it.value }
-                fun pinned(n: NoticeEntity) = if (school && !n.recent(now)) false
-                    else actions.flag(n)?.pinnedAt != null || if (school) n.courseId == "pinned" else n.matchesAny(actions.keywords)
-                val visible = current.filter { !manager.savedOnly || actions.flag(it)?.savedAt != null }
-                    .sortedWith(compareByDescending<NoticeEntity> { pinned(it) }
-                        .thenByDescending { byId.getValue(it.identity).last().postedAtEpochMs })
-                val (historyMessages, recent) = visible.partition {
-                    !school && !manager.savedOnly && !pinned(it) && !it.recent(now)
-                }
-                MessageControls(manager, current, actions)
-                var historyOpen by rememberSaveable { mutableStateOf(false) }
-                var limit by remember(manager.savedOnly) { mutableIntStateOf(30) }
-                @Composable fun Message(item: NoticeEntity) {
-                    val group = byId.getValue(item.identity)
-                    val sources = group.map { it.platform() }.distinct().joinToString("、")
-                    key(item.identity) {
-                        NoticeRow(item, { onOpenNotice(item) }, sources = sources, pinned = pinned(item))
+                    if (history.isNotEmpty()) {
+                        FoldableSectionHeader("已完成与已过期", "${history.size} 项", historyOpen) { historyOpen = !historyOpen }
+                        RevealRows(historyOpen) {
+                            var limit by remember { mutableIntStateOf(25) }
+                            history.asReversed().take(limit).forEach { Card(it) }
+                            if (history.size > limit) HyperChip("显示更多", Modifier.fillMaxWidth()) { limit += 25 }
+                        }
                     }
-                }
-                if (school && !onePrefs(context).contains("account")) {
-                    HyperChip("连接 1 系统", action = ChipAction.Primary) { actions.onSchool(null) }
-                }
-                if (visible.isEmpty() && !state.loading) NoticeInfoCard(
-                    if (manager.savedOnly) "暂无收藏" else if (school) "暂无公告" else "暂无通知",
-                    if (school) "仅置顶近 30 天的公告，其余按发布日期排序。" else "作业、会议和讲座会归入待办。")
-                recent.take(limit).forEach { Message(it) }
-                if (recent.size > limit) HyperChip("显示更多", Modifier.fillMaxWidth()) { limit += 30 }
-                if (historyMessages.isNotEmpty()) {
-                    FoldableSectionHeader("历史通知", "${historyMessages.size} 条", historyOpen) { historyOpen = !historyOpen }
-                    if (historyOpen) {
-                        var count by remember { mutableIntStateOf(30) }
-                        historyMessages.take(count).forEach { Message(it) }
-                        if (historyMessages.size > count) HyperChip("显示更多", Modifier.fillMaxWidth()) { count += 30 }
+                    if (!state.loading && !state.connected && !details) HyperChip("连接 Canvas 订阅", click = onOpenCanvasSettings)
+                } else key(tab) {
+                    val school = tab == 2
+                    val groups = if (school) actions.school.map { listOf(it) } else board.messages
+                    val representatives = groups.associateBy { group ->
+                        group.lastOrNull { actions.flag(it)?.savedAt != null } ?: group.last()
+                    }
+                    val current = representatives.map { (item, group) -> item.copy(isRead = group.all { it.isRead }) }
+                    val byId = representatives.entries.associate { it.key.identity to it.value }
+                    fun pinned(n: NoticeEntity) = if (school && !n.recent(now)) false
+                        else actions.flag(n)?.pinnedAt != null || if (school) n.courseId == "pinned" else n.matchesAny(actions.keywords)
+                    val visible = current.filter { !manager.savedOnly || actions.flag(it)?.savedAt != null }
+                        .sortedWith(compareByDescending<NoticeEntity> { pinned(it) }
+                            .thenByDescending { byId.getValue(it.identity).last().postedAtEpochMs })
+                    val (historyMessages, recent) = visible.partition {
+                        !school && !manager.savedOnly && !pinned(it) && !it.recent(now)
+                    }
+                    MessageControls(manager, visible, actions)
+                    var historyOpen by rememberSaveable { mutableStateOf(false) }
+                    var limit by remember(manager.savedOnly) { mutableIntStateOf(30) }
+                    @Composable fun Message(item: NoticeEntity) {
+                        val group = byId.getValue(item.identity)
+                        val sources = group.map { it.platform() }.distinct().joinToString("、")
+                        key(item.identity) {
+                            NoticeRow(item, { onOpenNotice(item) }, sources = sources, pinned = pinned(item))
+                        }
+                    }
+                    if (school && !onePrefs(context).contains("account")) {
+                        HyperChip("连接 1 系统", action = ChipAction.Primary) { actions.onSchool(null) }
+                    }
+                    if (visible.isEmpty() && !state.loading) NoticeInfoCard(
+                        if (manager.savedOnly) "暂无收藏" else if (school) "暂无公告" else "暂无通知",
+                        if (school) "仅置顶近 30 天的公告，其余按发布日期排序。" else "作业、会议和讲座会归入待办。")
+                    recent.take(limit).forEach { Message(it) }
+                    if (recent.size > limit) HyperChip("显示更多", Modifier.fillMaxWidth()) { limit += 30 }
+                    if (historyMessages.isNotEmpty()) {
+                        FoldableSectionHeader("历史通知", "${historyMessages.size} 条", historyOpen) { historyOpen = !historyOpen }
+                        RevealRows(historyOpen) {
+                            var count by remember { mutableIntStateOf(30) }
+                            historyMessages.take(count).forEach { Message(it) }
+                            if (historyMessages.size > count) HyperChip("显示更多", Modifier.fillMaxWidth()) { count += 30 }
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RevealRows(visible: Boolean, rows: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible,
+        enter = expandVertically(tween(220), expandFrom = Alignment.Top) + fadeIn(tween(170)),
+        exit = shrinkVertically(tween(180), shrinkTowards = Alignment.Top) + fadeOut(tween(125)),
+    ) {
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) { rows() }
     }
 }
 
@@ -470,6 +502,8 @@ internal fun AssignmentDetailPage(
             fontWeight = FontWeight.Medium,
         )
         Text("Canvas · ${assignment.courseName}", color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
+        val tasks = LocalTasks.current
+        val row = tasks.inbox.byAssignment[assignment.accountKey to assignment.remoteId]
         val due = assignment.dueAtEpochMs
         Text(
             if (due != null && assignment.submissionTypes == "date_only") {
@@ -483,8 +517,9 @@ internal fun AssignmentDetailPage(
             style = fonts.body1,
             fontWeight = FontWeight.Medium,
         )
-        val tasks = LocalTasks.current
-        val row = tasks.inbox.tasks.firstOrNull { it.assignment == assignment }
+        if (row?.task?.edited == true) {
+            Text("以上为 Canvas 原始信息，提醒采用下方的本机设置", style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
+        }
         if (row != null) TaskSummary(row)
         if (assignment.canMarkComplete()) {
             if (assignment.locallyCompleted) {
@@ -577,10 +612,12 @@ internal fun NoticeDetailPage(
             color = scheme.onSurface,
             style = fonts.body1,
         )
-        val tasks = LocalTasks.current
-        val row = tasks.inbox.byNotice[notice.identity]
-        if (row == null) HyperChip("转为待办") { tasks.edit(notice.asTodo()) }
-        else TaskSummary(row)
+        if (!school) {
+            val tasks = LocalTasks.current
+            val row = tasks.inbox.byNotice[notice.identity]
+            if (row != null) TaskSummary(row)
+            else notice.asTodo()?.let { draft -> HyperChip("转为待办") { tasks.edit(draft) } }
+        }
         if (!device && !school) Text(
             "附件和完整排版请打开原文查看。",
             color = scheme.onSurfaceVariantSummary,
@@ -618,7 +655,7 @@ internal fun NoticeDetailPage(
 private fun TaskSummary(row: TaskRow) {
     val tasks = LocalTasks.current
     val task = row.task
-    val summary = listOfNotNull(task.kind, task.day, task.time, task.place, task.note)
+    val summary = listOfNotNull(task.kind, task.day ?: "未设日期", task.time, task.end.takeIf { task.event }, task.place, task.note)
         .filter { it.isNotBlank() }.joinToString(" · ")
     NoticeInfoCard(if (task.edited) task.title else "待办 · " + row.sources,
         summary + if (task.done) " · 已完成" else "")

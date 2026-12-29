@@ -56,13 +56,14 @@ internal fun NotificationSettings(
             val one = actions.oneStatus
             val last = if (one.last > 0) "上次更新 " + formatNoticeTime(one.last) else "暂无成功记录"
             val status = when {
+                one.needsUser -> one.status
                 one.refresh -> "正在刷新"
                 one.status.isNotBlank() -> one.status.replace("，点此重试", "")
                 !onePrefs(context).contains("account") -> "尚未连接"
                 one.last == 0L -> "尚未验证登录"
                 else -> "上次校验已登录 · 进入应用时更新"
             }
-            ActionCard("教务公告", "$status\n$last", "打开") { one.checkedLogin = false; actions.onSchool(null) }
+            ActionCard("教务公告", "$status\n$last", "打开") { actions.onSchool(null) }
             for (source in PushSource.entries) {
                 val received = device.firstOrNull { it.courseId == source.packageName }?.postedAtEpochMs
                 val health = pushStatus(source, switches[source.packageName] == true, access)
@@ -71,15 +72,15 @@ internal fun NotificationSettings(
             }
         }
         RuleSettings()
-        SettingsSection("课程与日程") {
+        SettingsSection("活动提醒") {
             SuperSwitch(courseOn, { active ->
                 courseOn = active
                 lessons.edit().putBoolean("enabled", active).apply()
                 if (active && !allowed && Build.VERSION.SDK_INT >= 33) request.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                 AgendaReceiver.enqueue(context)
-            }, "上课提醒", summary = "按调课后的时间提醒，包含个人日程、会议和讲座")
+            }, "会议与讲座提醒", summary = "仅提醒有开始时间的会议和讲座")
             if (courseOn) {
-                ActionCard("提前提醒", "上课前 $minutes 分钟") {
+                ActionCard("提前提醒", "开始前 $minutes 分钟") {
                     val input = android.widget.EditText(context).apply {
                         inputType = android.text.InputType.TYPE_CLASS_NUMBER
                         setText(minutes.toString())
@@ -109,15 +110,15 @@ internal fun NotificationSettings(
                 prefs.edit().putBoolean("enabled", active).apply()
                 if (active && !allowed && Build.VERSION.SDK_INT >= 33) request.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                 scope.launch { Reminders.refresh(context, suppressPast = active) }
-            }, "通知提醒", summary = "提醒新公告和即将截止的待办")
+            }, "通知提醒", summary = "仅提醒 Canvas、1 系统公告和作业截止。仅有日期的作业在截止日 9 点提醒")
             ActionCard("系统通知权限", if (allowed) "已授权" else "未授权") {
                 context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                     .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
             }
             if (enabled) {
                 val options = listOf("quiet" to "夜间免打扰 · 23:00 至 08:00", ONE_SOURCE_ID to "教务新公告",
-                    CANVAS_SOURCE_ID to "Canvas 新公告", "lead24" to "待办提前 24 小时", "lead2" to "待办提前 2 小时",
-                    "lead1" to "待办提前 1 小时")
+                    CANVAS_SOURCE_ID to "Canvas 新公告", "lead24" to "作业提前 24 小时", "lead2" to "作业提前 2 小时",
+                    "lead1" to "作业提前 1 小时")
                 for ((key, label) in options) {
                     var checked by remember(key) { mutableStateOf(prefs.getBoolean(key, key != "lead1")) }
                     SuperSwitch(checked, {

@@ -14,6 +14,73 @@ class InboxTest {
         NoticeEntity(DEVICE_SOURCE, DEVICE_ACCOUNT, source.name + at, source.packageName, source.label,
             group, body, body, null, "", at, at, at, at, source.name + at, false, null)
 
+    @Test fun academicBulletinsNeverBecomeTasksEvenWithOldEdits() {
+        for (title in listOf("请在明天18:00前提交作业", "今晚7点开会", "下周三晚七点半举办讲座")) {
+            val bulletin = message(PushSource.Learning, "").copy(
+                sourceId = ONE_SOURCE_ID, courseId = "pinned", title = title, courseName = "1 系统")
+            val edit = Todo(bulletin.taskId(), title, MEETING, day.toString(), "19:00", edited = true)
+            assertNull(bulletin.asTodo())
+            for (edits in listOf(emptyList(), listOf(edit))) {
+                val result = inbox(listOf(bulletin), emptyList(), emptyList(), edits, now)
+                assertTrue(result.tasks.isEmpty())
+                assertTrue(result.messages.isEmpty())
+                assertTrue(result.appointments.isEmpty())
+                assertTrue(result.byNotice.isEmpty())
+            }
+        }
+    }
+
+    @Test fun matchingGroupHomeworkStillAppearsWithoutBulletin() {
+        val message = message(PushSource.QQ, "请在明天18:00前提交作业")
+        val school = message.copy(sourceId = ONE_SOURCE_ID, courseId = "list")
+        val result = inbox(listOf(school, message), emptyList(), emptyList(), emptyList(), now)
+        val row = result.tasks.single()
+        assertEquals(HOMEWORK, row.task.kind)
+        assertEquals(listOf(message), row.notices)
+        assertNotNull(row.task.homeworkDue(now))
+        assertTrue(result.messages.isEmpty())
+    }
+
+    @Test fun invitationsStayReadableWithoutAnAutomaticReminder() {
+        for (body in listOf("欢迎大家参加明天下午两点的座谈会", "今晚19:00讲座，感兴趣的同学可以参加",
+            "【群公告】明天 14:00 开会，自愿报名", "明天召开会议，非必须参加，欢迎旁听")) {
+            val item = message(PushSource.WeChat, body)
+            assertNull(requireNotNull(recognize(body, day, sender = "老师", chat = true)).kind)
+            val prior = Todo(item.taskId(), "原自动待办", MEETING, day.toString(), "15:00", done = true)
+            for (edits in listOf(emptyList(), listOf(prior))) {
+                val board = inbox(listOf(item), emptyList(), emptyList(), edits, now)
+                assertEquals(item, board.messages.single().single())
+                assertTrue(board.tasks.isEmpty())
+                assertTrue(board.appointments.isEmpty())
+            }
+            val manual = prior.copy(done = false, edited = true)
+            assertEquals(1, inbox(listOf(item), emptyList(), emptyList(), listOf(manual), now).appointments.size)
+        }
+    }
+
+    @Test fun optionalExerciseSessionsAreScheduledExceptForAcademicBulletins() {
+        val offer = requireNotNull(recognize("习题课自愿报名", day, chat = true))
+        assertEquals(TALK, offer.kind)
+        assertNull(offer.day)
+        val body = "明天 14:00-15:00 举行习题课，欢迎参加，自愿报名"
+        val item = message(PushSource.QQ, body)
+        val bulletin = item.copy(sourceId = ONE_SOURCE_ID)
+        val board = inbox(listOf(bulletin, item), emptyList(), emptyList(), emptyList(), now)
+        assertEquals(TALK, board.tasks.single().task.kind)
+        assertEquals(listOf(item), board.tasks.single().notices)
+        assertEquals("14:00", board.appointments.single().startTime)
+        assertEquals("15:00", board.appointments.single().endTime)
+        assertTrue(board.messages.isEmpty())
+        assertEquals(TALK, recognize("时间：明晚七点，欢迎参加，自愿报名", day,
+            group = "物理习题课", sender = "助教", chat = true)?.kind)
+    }
+
+    @Test fun requiredAttendanceAndActualHomeworkRemainActionable() {
+        assertEquals(MEETING, recognize("欢迎新同学，明天开班会，全班务必到场", day, chat = true)?.kind)
+        assertEquals(TALK, recognize("欢迎提问，明天的讲座必须参加", day, chat = true)?.kind)
+        assertEquals(HOMEWORK, recognize("请明天提交作业，欢迎提问", day, chat = true)?.kind)
+    }
+
     @Test fun noGreetingAdviceOrDiscussion() {
         for (s in listOf("大家晚安","在线会议结束了","有谁知道作业几点交？","有人发了新消息","请注意防范诈骗",
             "作业已收齐，谢谢大家","明天的班会取消了")) {

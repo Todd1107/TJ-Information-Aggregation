@@ -1,19 +1,19 @@
 package com.toddvibeslop.tjinformationaggregation.notices
 
 import android.webkit.*
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.draw.alpha
+import com.toddvibeslop.tjinformationaggregation.school.web.*
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
-import androidx.compose.foundation.shape.*
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Color
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
 import top.yukonga.miuix.kmp.basic.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -23,7 +23,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.currentStateAsState
 import com.toddvibeslop.tjinformationaggregation.*
-import com.toddvibeslop.tjinformationaggregation.school.web.SchoolWebPolicy
 import kotlinx.coroutines.*
 
 private fun connectivity(manager: ConnectivityManager) = callbackFlow {
@@ -43,7 +42,15 @@ private fun connectivity(manager: ConnectivityManager) = callbackFlow {
 
 internal class OneStatus {
     var retryOnReconnect = false
-    var checkedLogin = false
+    var waiting by mutableStateOf(false)
+    var present by mutableStateOf(false)
+    val needsUser get() = waiting || status in setOf(SMS_REQUIRED, CAPTCHA_REQUIRED, MANUAL_REQUIRED,
+        "需要登录", "登录未通过，请检查账号或密码", "学校账号已变化，请重新刷新")
+    fun finish() {
+        present = false
+        waiting = false
+        refresh = false
+    }
     var online = false
     var status by mutableStateOf("")
     var refresh by mutableStateOf(false)
@@ -51,71 +58,47 @@ internal class OneStatus {
 }
 
 @Composable
-internal fun OneRefresh(actions: NoticeActions, showCard: Boolean) {
+internal fun OneRefresh(actions: NoticeActions) {
     val context = LocalContext.current
     val prefs = onePrefs(context)
     val lifecycle by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val state = actions.oneStatus
 
-    if (!showCard) LaunchedEffect(state.status, state.last) {
+    LaunchedEffect(state.status, state.last) {
         if (state.status.isNotEmpty() || !state.refresh) prefs.edit().putString("health", state.status).apply()
     }
     val visible = lifecycle == Lifecycle.State.RESUMED && actions.visible
-    if (!showCard) LaunchedEffect(visible) {
-        if (!visible) {
-            state.refresh = false
-            return@LaunchedEffect
-        }
+    LaunchedEffect(visible, actions.channel) {
+        if (!visible || actions.channel != null) return@LaunchedEffect
         val manager = context.getSystemService(ConnectivityManager::class.java)
         var offline = false
         connectivity(manager).collect { online ->
             state.online = online
-            val due = prefs.contains("account") && System.currentTimeMillis() - state.last >= 1800000L
+            val now = System.currentTimeMillis()
+            val due = prefs.contains("account") && now - maxOf(state.last, prefs.getLong("attempt", 0L)) >= 1800000L
             if (!online) {
                 offline = true
-                if ((state.refresh || due) && state.status != "需要登录") {
+                if ((state.refresh || due) && !state.needsUser) {
                     state.retryOnReconnect = true
                     state.status = "等待网络连接"
-                    state.refresh = false
+                    state.finish()
                 }
             } else {
-                val retry = offline && state.retryOnReconnect
-                if ((due || retry) && actions.channel == null && (!state.checkedLogin || state.status != "需要登录")) {
-                    state.refresh = true
-                }
+                val retry = offline && state.retryOnReconnect && prefs.contains("account")
+                val resumed = due && !state.waiting && state.status in
+                    setOf("需要登录", MANUAL_REQUIRED, SMS_REQUIRED, CAPTCHA_REQUIRED) &&
+                    SchoolLoginStore(context).let { it.exists() && !it.paused() }
+                if ((due || retry) && (!state.needsUser || resumed) && !state.refresh) state.refresh = true
                 offline = false
             }
         }
     }
-    if (showCard) {
-        Row(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(20.dp))
-            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            val dot = if (state.status.isNotEmpty()) Color(0xFFD14343) else if (state.last == 0L) Color.Gray else Color(0xFF22A06B)
-            Box(Modifier.size(8.dp).background(dot, CircleShape))
-            Spacer(Modifier.width(8.dp))
-            Text("1 系统", style = fonts.body1, color = scheme.onSurface)
-            Spacer(Modifier.width(8.dp))
-            Text(if (state.status.isNotEmpty()) state.status else if (state.last == 0L) "未连接" else "打开应用时更新",
-                Modifier.weight(1f), style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
-            if (state.status == "需要登录") HyperChip("登录") {
-                state.checkedLogin = false
-                actions.onSchool(null)
-            }
-            Box(Modifier.size(44.dp).press(enabled = !state.refresh) {
-                if (state.online) state.refresh = true
-                else {
-                    state.status = "等待网络连接"
-                    state.retryOnReconnect = true
-                }
-            }, contentAlignment = Alignment.Center) {
-                if (state.refresh) InfiniteProgressIndicator(size = 18.dp)
-                else Icon(Icons.Filled.Refresh, "刷新教务公告", Modifier.size(22.dp), tint = scheme.onSurface)
-            }
-        }
-        if (state.last > 0) Text("上次更新 " + formatNoticeTime(state.last), style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
+    // Foreground only. Keep an already visible challenge alive when switching to the SMS app.
+    LaunchedEffect(visible, state.present) {
+        if (!visible && !state.present) state.finish()
     }
-    if (showCard || !state.refresh || !visible) return
+    if (!state.refresh || (!visible && !state.present)) return
+    var page by remember { mutableIntStateOf(0) }
     val web = remember {
         WebView(context).apply {
             importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
@@ -125,6 +108,10 @@ internal fun OneRefresh(actions: NoticeActions, showCard: Boolean) {
             settings.allowContentAccess = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             webViewClient = object : WebViewClient() {
+                override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) {
+                    page++
+                }
+
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                     if (!request.isForMainFrame) return false
                     val url = request.url.toString()
@@ -138,14 +125,26 @@ internal fun OneRefresh(actions: NoticeActions, showCard: Boolean) {
                     if (request.isForMainFrame) {
                         state.retryOnReconnect = true
                         state.status = "更新失败，点此重试"
-                        state.refresh = false
+                        state.finish()
                     }
                 }
             }
         }
     }
-    com.toddvibeslop.tjinformationaggregation.school.web.SchoolAutoLogin(web)
-    AndroidView(factory = { web }, modifier = Modifier.size(1.dp))
+    val login by rememberUpdatedState(SchoolAutoLogin(web, navigation = page))
+    val show = state.present
+    if (show) {
+        ProtectSchoolWindow()
+        BackHandler { state.finish() }
+    }
+    Column(if (show) Modifier.fillMaxSize().background(scheme.background).safeDrawingPadding().imePadding()
+        else Modifier.size(1.dp).alpha(0f)) {
+        if (show) Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(login.ifBlank { "正在核对 1 系统登录状态" }, Modifier.weight(1f), color = scheme.onSurface)
+            HyperChip("关闭") { state.finish() }
+        }
+        AndroidView(factory = { web }, modifier = Modifier.fillMaxSize())
+    }
     DisposableEffect(web) {
         onDispose {
             web.stopLoading()
@@ -153,18 +152,31 @@ internal fun OneRefresh(actions: NoticeActions, showCard: Boolean) {
         }
     }
     LaunchedEffect(web) {
-        state.checkedLogin = true
+        prefs.edit().putLong("attempt", System.currentTimeMillis()).apply()
         state.retryOnReconnect = false
         state.status = ""
         web.loadUrl(ONE_URL)
         state.status = try {
-            val result = withTimeout(30000) { readOneAnnouncements(web, null, silent = true) }
+            var result = withTimeout(30000) { readOneAnnouncements(web, null, silent = true) { login } }
+            if (isSchoolIdentityPage(web.url) && result in setOf(SMS_REQUIRED, CAPTCHA_REQUIRED)) {
+                state.status = result
+                state.waiting = true
+                // Keep the exact challenge and its cookies. No request for another password or code.
+                val resumed = withTimeoutOrNull(120_000) {
+                    snapshotFlow { state.present }.first { it }
+                }
+                if (resumed == true) {
+                    state.waiting = false
+                    result = withTimeout(180_000) { readOneAnnouncements(web, null) }
+                }
+            }
             withContext(Dispatchers.IO) { CookieManager.getInstance().flush() }
             state.last = prefs.getLong("last", 0L)
             actions.onUpdated()
             if (result.startsWith("已更新")) "" else result
         } catch (_: TimeoutCancellationException) {
-            if (isSchoolIdentityPage(web.url)) "需要登录" else {
+            if (isSchoolIdentityPage(web.url)) login.takeIf { it == SMS_REQUIRED || it == CAPTCHA_REQUIRED }
+                ?: "需要登录" else {
                 state.retryOnReconnect = true
                 "页面加载超时，点此重试"
             }
@@ -173,6 +185,6 @@ internal fun OneRefresh(actions: NoticeActions, showCard: Boolean) {
         } catch (_: Exception) {
             "公告读取失败，点此重试"
         }
-        state.refresh = false
+        state.finish()
     }
 }

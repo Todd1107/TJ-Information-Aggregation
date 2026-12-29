@@ -59,15 +59,20 @@ class UrlConnectionCanvasHttpTransport : CanvasHttpTransport {
         }
     }
 
-    internal fun readFeed(url: String): String {
+    internal data class FeedResponse(val text: String?, val modified: Long)
+
+    internal fun readFeed(url: String, since: Long = 0L): FeedResponse {
         val connection = URL(url).openConnection() as HttpURLConnection
         try {
             connection.instanceFollowRedirects = false
             connection.useCaches = false
             connection.connectTimeout = 10_000
             connection.readTimeout = 15_000
-            check(connection.responseCode == 200)
-            return connection.inputStream.use { readLimited(it) }
+            if (since > 0L) connection.ifModifiedSince = since
+            val code = connection.responseCode
+            if (code == 304 && since > 0L) return FeedResponse(null, since)
+            check(code == 200)
+            return FeedResponse(connection.inputStream.use { readLimited(it) }, connection.lastModified)
         } finally {
             connection.disconnect()
         }

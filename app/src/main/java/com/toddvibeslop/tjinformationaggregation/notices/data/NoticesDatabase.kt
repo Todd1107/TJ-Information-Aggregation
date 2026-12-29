@@ -126,6 +126,9 @@ interface NoticeDao {
     @Query("SELECT * FROM notice_flags")
     fun flags(): Flow<List<NoticeFlags>>
 
+    @Query("SELECT * FROM notice_flags")
+    suspend fun currentFlags(): List<NoticeFlags>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveFlags(item: NoticeFlags)
 

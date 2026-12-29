@@ -10,6 +10,31 @@ import org.junit.Test
 import java.util.UUID
 
 class ReminderDeliveryTest {
+    // NotificationManager publishes asynchronously, particularly on a freshly booted device.
+    private fun waitFor(manager: NotificationManager, tag: String, timeout: Long): android.app.Notification? {
+        val limit = android.os.SystemClock.elapsedRealtime() + timeout
+        do {
+            manager.activeNotifications.firstOrNull { it.tag == tag }?.let { return it.notification }
+            android.os.SystemClock.sleep(50)
+        } while (android.os.SystemClock.elapsedRealtime() < limit)
+        return null
+    }
+
+    @Test fun unsupportedSourcesNeverReachTheNotificationManager() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        assumeTrue(Reminders.allowed(context))
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val tag = "blocked-test-" + UUID.randomUUID()
+        try {
+            for (channel in listOf("device", "chat", "lessons", "other")) {
+                Reminders.send(context, tag, channel, "测试", "测试", "test", "test", true)
+            }
+            org.junit.Assert.assertNull(waitFor(manager, tag, 1000))
+        } finally {
+            manager.cancel(tag, 1)
+        }
+    }
+
     @Test fun testNotificationReachesSystemWithTapAction() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -18,10 +43,13 @@ class ReminderDeliveryTest {
         val tag = "delivery-test-" + UUID.randomUUID()
         try {
             Reminders.send(context, tag, "deadline", "聚·济测试", "测试提醒", "test", "test", true)
-            val notification = manager.activeNotifications.firstOrNull { it.tag == tag }?.notification
+            val notification = waitFor(manager, tag, 5000)
             assertNotNull(notification)
             assertNotNull(notification!!.contentIntent)
             assertTrue(notification.channelId == "deadline")
+            assertTrue(notification.contentIntent.isActivity)
+            val alias = android.content.ComponentName(context, context.packageName + ".ReminderTarget")
+            assertTrue(!context.packageManager.getActivityInfo(alias, 0).exported)
         } finally {
             manager.cancel(tag, 1)
         }

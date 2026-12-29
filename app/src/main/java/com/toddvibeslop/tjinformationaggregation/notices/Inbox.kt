@@ -26,11 +26,47 @@ internal data class Todo(
     val done: Boolean = false,
     val dismissed: Boolean = false,
     val edited: Boolean = false,
+    // Null on legacy edits means all fields were explicitly saved.
+    val changed: Set<String>? = null,
 ) {
     val event get() = kind == MEETING || kind == TALK
     val local get() = id.startsWith("local:")
     val epoch get() = day?.let { LocalDate.parse(it).atTime(LocalTime.parse(time ?: "23:59"))
         .atZone(campusZone).toInstant().toEpochMilli() }
+
+    fun savedOver(original: Todo): Todo {
+        val fields = if (original.edited && original.changed == null) null else buildSet<String> {
+            addAll(original.changed.orEmpty())
+            if (title != original.title) add("title")
+            if (kind != original.kind) add("kind")
+            if (place != original.place) add("place")
+            if (day != original.day) {
+                add("day")
+                if (day == null) add("clock")
+            }
+            if (time != original.time || end != original.end) add("clock")
+        }
+        return copy(edited = true, changed = fields, dismissed = false)
+    }
+
+    fun applyLocal(local: Todo, completed: Boolean): Todo {
+        val fields = local.changed
+        if (!local.edited) return copy(id = local.id, done = completed)
+        if (fields == null) return local.copy(done = completed)
+        return local.copy(
+            title = if ("title" in fields) local.title else title,
+            kind = if ("kind" in fields) local.kind else kind,
+            day = if ("day" in fields) local.day else day,
+            time = if ("clock" in fields) local.time else time,
+            end = if ("clock" in fields) local.end else end,
+            place = if ("place" in fields) local.place else place,
+            done = completed,
+        )
+    }
+
+    fun homeworkDue(now: Long) = epoch?.takeIf {
+        kind == HOMEWORK && !done && !dismissed && it > now
+    }
 
     fun inHistory(now: Long): Boolean {
         if (done) return true
@@ -64,11 +100,12 @@ internal data class TaskRow(val task: Todo, val notices: List<NoticeEntity> = em
 internal data class Inbox(val tasks: List<TaskRow> = emptyList(),
     val messages: List<List<NoticeEntity>> = emptyList()) {
     val appointments = tasks.mapNotNull { it.task.schedule() }
+    val byAssignment = tasks.mapNotNull { row -> row.assignment?.let { (it.accountKey to it.remoteId) to row } }.toMap()
     val byNotice = tasks.flatMap { row -> row.notices.map { it.identity to row } }.toMap()
 }
 
 internal fun NoticeEntity.taskId() = CanvasHtml.sha256("$sourceId:$accountKey:$remoteId")
-internal fun NoticeEntity.asTodo() = Todo(taskId(), title.take(64))
+internal fun NoticeEntity.asTodo() = if (sourceId == ONE_SOURCE_ID) null else Todo(taskId(), title.take(64))
 internal fun NoticeEntity.recent(now: Long) = postedAtEpochMs in (now - 30L * 86400000L)..now
 private val punctuation = Regex("""@全体成员|@所有人|转发[:：]?|[^\p{L}\p{N}]""")
 private fun String.normalized() = lowercase().replace(punctuation, "")
@@ -86,7 +123,9 @@ internal fun inbox(notices: List<NoticeEntity>, assignments: List<AssignmentEnti
     val overrides = edits.associateBy { it.id }
     val tasks = mutableListOf<TaskRow>()
     val messages = mutableListOf<List<NoticeEntity>>()
-    val candidates = notices.sortedBy { it.postedAtEpochMs }.groupBy { n ->
+    // 1 系统只进公告。必须在识别、同文归并和套用旧编辑记录之前隔离。
+    val candidates = notices.filterNot { it.sourceId == ONE_SOURCE_ID }
+        .sortedBy { it.postedAtEpochMs }.groupBy { n ->
         val text = n.body.ifBlank { n.title }.take(5000).normalized()
         val course = courses.firstOrNull { it.length >= 2 && (n.title.contains(it,true) || n.courseName.contains(it,true)) }
         val context = course ?: when {
@@ -95,7 +134,6 @@ internal fun inbox(notices: List<NoticeEntity>, assignments: List<AssignmentEnti
         }
         val day = Instant.ofEpochMilli(n.postedAtEpochMs).atZone(campusZone).toLocalDate()
         when {
-            n.sourceId == ONE_SOURCE_ID -> n.identity
             text.length >= 12 -> "$day/$text"
             text.length >= 6 -> "$day/$context/$text"
             else -> "$day/${n.title.normalized()}/$text/${n.courseName}"
@@ -114,8 +152,8 @@ internal fun inbox(notices: List<NoticeEntity>, assignments: List<AssignmentEnti
             (if (it.kind != null) 4 else 0) + (if (it.course.isNotEmpty()) 2 else 0) + (if (it.day != null) 1 else 0)
         }
         val edit = group.firstNotNullOfOrNull { overrides[it.taskId()] }
-        if (edit?.dismissed == true || hit?.kind == null && edit == null) {
-            if (first.sourceId != ONE_SOURCE_ID) messages += group
+        if (edit?.dismissed == true || hit?.kind == null && edit?.edited != true) {
+            messages += group
             continue
         }
         val task = if (hit?.kind == null) requireNotNull(edit) else Todo(first.taskId(), hit.title,
@@ -135,9 +173,12 @@ internal fun inbox(notices: List<NoticeEntity>, assignments: List<AssignmentEnti
     }
     val merged = tasks.map { row ->
         val t = row.task
-        val override = overrides[t.id] ?: row.notices.firstNotNullOfOrNull { overrides[it.taskId()] }
-        if (override == null) row else row.copy(task = (if (override.edited) override else t)
-            .copy(id = override.id, done = if (row.assignment?.canMarkComplete() == true) t.done else override.done || t.done))
+        val override = overrides[t.id] ?: row.assignment?.let { assignment ->
+            val priorId = "calendar:" + assignment.remoteId.substringAfter(':')
+            overrides[CanvasHtml.sha256("assignment:${assignment.accountKey}:$priorId")]
+        } ?: row.notices.firstNotNullOfOrNull { overrides[it.taskId()] }
+        if (override == null) row else row.copy(task = t.applyLocal(override,
+            if (row.assignment?.canMarkComplete() == true) t.done else override.done || t.done))
     } + edits.filter { it.local }.map { TaskRow(it) }
     return Inbox(merged.sortedWith(compareBy<TaskRow> { it.task.epoch ?: Long.MAX_VALUE }
         .thenByDescending { it.stamp }.thenBy { it.task.title }),
@@ -150,10 +191,8 @@ internal suspend fun readInbox(context: Context): Inbox {
     val term = school.activeTerm.value
     val dao = NoticesDatabase.get(context).noticeDao()
     val canvas = CanvasCredentialStore(context).load()?.accountKey
-    val one = onePrefs(context).getString("account", null)
     val notices = dao.listNotices(DEVICE_SOURCE, DEVICE_ACCOUNT) +
-        canvas?.let { dao.listNotices(CANVAS_SOURCE_ID, it) }.orEmpty() +
-        one?.let { dao.listNotices(ONE_SOURCE_ID, it) }.orEmpty()
+        canvas?.let { dao.listNotices(CANVAS_SOURCE_ID, it) }.orEmpty()
     return inbox(notices, canvas?.let { dao.listAssignments(CANVAS_SOURCE_ID, it) }.orEmpty(),
         school.currentTimetable()?.courses.orEmpty().map { it.name },
         planStore(context, term.accountKey, term.id).todoEdits())
