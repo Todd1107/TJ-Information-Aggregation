@@ -22,3 +22,4 @@ local.properties
 /[Aa][Gg][Ee][Nn][Tt][Ss].[Mm][Dd]
 *.p12
 *.dpapi
+/docs/
