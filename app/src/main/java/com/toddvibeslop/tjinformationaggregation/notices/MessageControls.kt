@@ -64,9 +64,16 @@ internal fun MessageControls(manager: MessageSelection, current: List<NoticeEnti
     val chosen = current.filter { it.identity in manager.selected }
     val unread = current.filterNot { it.isRead }
     if (current.isEmpty()) return
+    var correct by remember { mutableStateOf<NoticeEntity?>(null) }
+    correct?.let { item ->
+        CorrectionDialog(item, { correct = null; manager.selected = emptySet() }, {})
+    }
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (chosen.isNotEmpty()) {
             HyperChip("取消 · " + chosen.size) { manager.selected = emptySet() }
+            chosen.singleOrNull()?.takeUnless { it.sourceId == ONE_SOURCE_ID }?.let { item ->
+                HyperChip("识别纠错", action = ChipAction.Primary) { correct = item }
+            }
             val pin = if (chosen.all { actions.flag(it)?.pinnedAt != null }) "取消置顶" else "置顶"
             val save = if (chosen.all { actions.flag(it)?.savedAt != null }) "取消收藏" else "收藏"
             HyperChip("全选") { manager.selected = current.map { it.identity }.toSet() }

@@ -52,6 +52,39 @@ class DeviceNoticeTest {
         }
     }
 
+    @Test fun sameTimestampPartsSurviveStorageAndChangeOnlyTheIntendedEvent() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val teacher = android.app.Person.Builder().setName("助教").build()
+        val stamp = 1_800_000_000_000L
+        val test = Notification.Builder(context, "test").setStyle(
+            Notification.MessagingStyle(android.app.Person.Builder().setName("我").build())
+                .setConversationTitle("模拟课程群")
+                .addMessage("明天召开班会，请准时参加", stamp, teacher)
+                .addMessage("时间：下午两点", stamp, teacher)
+                .addMessage("地点：南楼 103", stamp, teacher)
+                .addMessage("班会地点改为北楼 202", stamp, teacher)
+        ).build()
+        for (source in listOf(PushSource.WeChat, PushSource.QQ)) {
+            val db = Room.inMemoryDatabaseBuilder(context, NoticesDatabase::class.java).build()
+            try {
+                val buffer = ChatSeriesBuffer()
+                val parts = chatParts(test, requireNotNull(deviceNotice(source, test, stamp)))
+                for (part in parts) {
+                    val batch = buffer.add(part, emptyList())
+                    if (batch.hit != null) for (row in batch.rows) saveDeviceNotice(db, row)
+                }
+                val rows = db.noticeDao().recentDevice(DEVICE_SOURCE, DEVICE_ACCOUNT, stamp)
+                assertEquals(4, rows.size)
+                val board = inbox(rows, emptyList(), emptyList(), emptyList(), stamp)
+                val row = board.tasks.single()
+                assertEquals(3, board.originals(row.notices.first()).size)
+                assertEquals(1, row.changes.size)
+                assertEquals("北楼 202",row.task.place)
+                assertEquals("14:00",board.appointments.single().startTime)
+            } finally { db.close() }
+        }
+    }
+
     @Test fun plainTextSurvivesEmptyExpandedText() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val data = Notification.Builder(context, "test").setContentTitle("课程通知")

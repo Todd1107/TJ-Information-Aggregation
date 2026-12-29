@@ -221,8 +221,16 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         val rulePrefs = remember { rulePrefs(context) }
         fun keywords() = if (rulePrefs.getBoolean("enabled", false)) parseRules(rulePrefs.getString("words", "").orEmpty()) else emptyList()
         var words by remember { mutableStateOf(keywords()) }
+        var filters by remember { mutableStateOf(recognitionRules(context)) }
+        val filterScope = rememberCoroutineScope()
         androidx.compose.runtime.DisposableEffect(rulePrefs) {
-            val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> words = keywords() }
+            val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+                if (key == FILTER_KEY) {
+                    filters = recognitionRules(context)
+                    AgendaReceiver.enqueue(context)
+                    filterScope.launch { Reminders.refresh(context, suppressPast = true) }
+                } else words = keywords()
+            }
             rulePrefs.registerOnSharedPreferenceChangeListener(listener)
             onDispose { rulePrefs.unregisterOnSharedPreferenceChangeListener(listener) }
         }
@@ -254,14 +262,14 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         val inboxNotices = remember(noticesState.notices, deviceNotices) { noticesState.notices + deviceNotices }
         val courses = remember(timetable) { timetable?.courses.orEmpty().map { it.name } }
         val board = key(store, account, noticesState.syncState?.accountKey) {
-            val result by produceState(Inbox(), inboxNotices, noticesState.assignments, courses, edits, today) {
-                value = withContext(Dispatchers.Default) { inbox(inboxNotices, noticesState.assignments, courses, edits) }
+            val result by produceState(Inbox(), inboxNotices, noticesState.assignments, courses, edits, today, filters) {
+                value = withContext(Dispatchers.Default) { inbox(inboxNotices, noticesState.assignments, courses, edits, rules = filters) }
             }
             result
         }
         val visibleDeviceNotices = remember(deviceNotices, board) { deviceNotices.filter(board::accepts).map(board::display) }
-        val allNotices = remember(noticesState.notices, visibleDeviceNotices, schoolNotices) {
-            noticesState.notices + visibleDeviceNotices + schoolNotices.orEmpty()
+        val allNotices = remember(noticesState.notices, visibleDeviceNotices, schoolNotices, filters) {
+            noticesState.notices.filter(filters::allows) + visibleDeviceNotices + schoolNotices.orEmpty()
         }
         val selectedNotice = allNotices.firstOrNull { it.identity == selectedNoticeId }
         val grouped = remember(board) {
@@ -331,7 +339,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         }
         fun setCompleted(row: TaskRow, done: Boolean) {
             val assignment = row.assignment
-            if (row.task.done == done || assignment?.completedByCanvas(System.currentTimeMillis()) == true) return
+            if (row.task.cancelled || row.task.done == done || assignment?.completedByCanvas(System.currentTimeMillis()) == true) return
             if (assignment != null && assignment.canMarkComplete()) {
                 noticesViewModel?.setAssignmentCompletion(assignment, done)
             } else {
@@ -369,7 +377,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
             }
         }
         val split = windowLayout.rail
-        val captureBackdrop = !((!split && (manageOpen || schoolOpen || selectedNoticeId != null || selectedAssignmentId != null)) ||
+        val captureBackdrop = !((!split && (manageOpen || schoolOpen || selectedNotice != null || selectedAssignment != null)) ||
             todo != null || editing != null || searchOpen || termsOpen || permissionOpen || widgetOpen || updateOpen || canvasSettingsOpen || settingsOpen || site != null || webTask != null ||
             importState !is ImportState.Idle)
         val oneStatus = remember { OneStatus().apply { last = oneSettings.getLong("last", 0L); status = oneSettings.getString("health", "").orEmpty() } }

@@ -62,17 +62,26 @@ internal fun TodoCard(row: TaskRow, now: Long, open: () -> Unit) {
     val dark = isSystemInDarkTheme()
     val muted = scheme.onSurfaceVariantSummary
     val accent = when {
-        t.done -> muted
+        t.done || t.cancelled -> muted
         t.kind == TALK -> if (dark) Color(0xFFCAB1FF) else Color(0xFF7350B4)
         t.kind == MEETING -> if (dark) Color(0xFF75DCCA) else Color(0xFF137969)
         else -> scheme.primary
     }
-    val urgent = !t.done && (t.epoch ?: Long.MAX_VALUE) - now < 86400000L
+    val urgent = !t.done && !t.cancelled && t.review.isBlank() && (t.epoch ?: Long.MAX_VALUE) - now < 86400000L
     val whenColor = if (urgent) (if (dark) Color(0xFFFFA67C) else Color(0xFFB34219)) else accent
     val status = row.assignment?.let { assignmentSubmissionLabel(it, now) }
-    val info = listOfNotNull(t.kind, row.sources, row.course.takeIf { it.isNotBlank() }, status).joinToString(" · ")
+    var correcting by remember { mutableStateOf(false) }
+    val item = row.notices.firstOrNull()
+    if (correcting && item != null) CorrectionDialog(item, { correcting = false }, {})
+    val badge = when {
+        t.cancelled -> "已取消"
+        t.review.isNotBlank() -> t.review
+        row.changes.isNotEmpty() -> "有变更"
+        else -> null
+    }
+    val info = listOfNotNull(badge, t.kind, row.sources, row.course.takeIf { it.isNotBlank() }, status).joinToString(" · ")
     Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(21.dp))
-        .press(click = open).padding(start = 16.dp, top = 14.dp, bottom = 14.dp, end = 8.dp)) {
+        .press(longClick = if (item != null) ({ correcting = true }) else null, click = open).padding(start = 16.dp, top = 14.dp, bottom = 14.dp, end = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(info, style = fonts.footnote1, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -80,7 +89,9 @@ internal fun TodoCard(row: TaskRow, now: Long, open: () -> Unit) {
                     fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
             val locked = row.assignment?.completedByCanvas(now) == true
-            Box(Modifier.size(48.dp).semantics {
+            if (t.review.isNotBlank()) {
+                HyperChip("核对", action = ChipAction.Primary) { actions.edit(t) }
+            } else if (!t.cancelled) Box(Modifier.size(48.dp).semantics {
                 role = Role.Checkbox
                 contentDescription = if (locked) "Canvas 已完成" else if (t.done) "撤销完成" else "标记完成"
                 stateDescription = if (t.done) "已完成" else "未完成"
@@ -96,7 +107,7 @@ internal fun TodoCard(row: TaskRow, now: Long, open: () -> Unit) {
             append(if (t.time == null) formatNoticeTime(due).substringBefore(" ") else formatNoticeTime(due))
             if (t.event && t.end != null) append(" – " + t.end)
             if (!t.event) append(" 截止")
-            if (!t.done && !t.event && t.time != null) append(" · " + assignmentDeadlineLabel(due, now))
+            if (!t.done && !t.cancelled && !t.event && t.time != null) append(" · " + assignmentDeadlineLabel(due, now))
             if (t.event && t.time == null) append(" · 待补时间")
         }
         Row(Modifier.padding(top = 10.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically,
@@ -132,7 +143,15 @@ internal fun EditTodo(initial: Todo, close: () -> Unit, save: (Todo?) -> Unit) {
         }
     }
     val invalid = item.event && item.time != null && (item.time >= (item.end ?: "24:00") || item.time == "23:59")
-    SecondaryScreen(if (existing) "编辑待办" else "添加待办", close, 16.dp) {
+    val review = row?.task?.review?.isNotBlank() == true
+    val restoring = row?.task?.cancelled == true
+    val title = when {
+        restoring -> "恢复待办"
+        review -> "核对待办"
+        existing -> "编辑待办"
+        else -> "添加待办"
+    }
+    SecondaryScreen(title, close, 16.dp) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (kind in listOf(HOMEWORK, MEETING, TALK, OTHER)) {
                 HyperChip(kind, action = if (item.kind == kind) ChipAction.Primary else ChipAction.Neutral) {
@@ -165,10 +184,14 @@ internal fun EditTodo(initial: Todo, close: () -> Unit, save: (Todo?) -> Unit) {
             else -> "可暂不设置时间，稍后补充"
         }
         Text(hint, color = scheme.onSurfaceVariantSummary, style = fonts.body2)
-        HyperChip("保存", Modifier.fillMaxWidth(), ChipAction.Primary, enabled = item.title.isNotBlank() && !invalid) {
+        val ready = !review || !item.event || item.day != null && item.time != null
+        HyperChip(if (restoring) "确认恢复" else if (review) "确认并保存" else "保存",
+            Modifier.fillMaxWidth(), ChipAction.Primary, enabled = item.title.isNotBlank() && !invalid && ready) {
             save(item.copy(title = item.title.trim(), end = item.end.takeIf { item.event },
-                done = row?.task?.done ?: item.done).savedOver(initial))
+                acceptedRevision = row?.changes?.lastOrNull()?.key ?: item.acceptedRevision,
+                done = row?.task?.done ?: item.done).savedOver(row?.task ?: initial))
         }
+        if (row != null && (row.notices.isNotEmpty() || row.assignment != null)) Evidence(row)
         if (existing && row?.assignment == null) {
             var confirm by remember { mutableStateOf(false) }
             HyperChip(if (confirm) "确认移除" else if (item.local) "删除待办" else "移出待办，保留原通知",

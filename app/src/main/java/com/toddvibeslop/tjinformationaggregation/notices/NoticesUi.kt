@@ -112,9 +112,12 @@ internal fun NoticesPage(
         }
     }
     val board = tasks.inbox
-    val (history, pending) = remember(board, now) {
+    val (history, activeTasks) = remember(board, now) {
         board.tasks.partition { it.task.inHistory(now) }
     }
+    val (review, pending) = activeTasks.partition { it.task.review.isNotBlank() }
+    var reviewExpanded by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    val reviewOpen = reviewExpanded ?: (review.size <= 3 || pending.isEmpty())
     val unread = board.messages.count { group -> group.any { !it.isRead } }
     val options = listOf("待办", "通知", "公告")
     val position by animateFloatAsState(tab.toFloat(), Motion.paging, label = "分类切换")
@@ -131,7 +134,7 @@ internal fun NoticesPage(
                 Row(Modifier.fillMaxSize()) {
                     options.forEachIndexed { index, name ->
                         val active = index == tab
-                        val count = when (index) { 0 -> pending.size; 1 -> unread; else -> 0 }
+                        val count = when (index) { 0 -> activeTasks.size; 1 -> unread; else -> 0 }
                         Box(Modifier.weight(1f).fillMaxHeight().semantics { role = Role.Tab; selected = active }
                             .press { if (!active) { onFilterChange(); tab = index } }, contentAlignment = Alignment.Center) {
                             Text(if (count > 0) "$name  $count" else name, style = fonts.body2, color = shade,
@@ -220,7 +223,13 @@ internal fun NoticesPage(
                             }
                         }
                     }
-                    AnimatedVisibility(pending.isEmpty() && !state.loading, enter = rowsEnter(), exit = rowsExit()) {
+                    AnimatedVisibility(review.isNotEmpty(), enter = rowsEnter(), exit = rowsExit()) {
+                        Column {
+                            FoldableSectionHeader("待确认", "${review.size} 项", reviewOpen) { reviewExpanded = !reviewOpen }
+                            RevealRows(reviewOpen) { TaskRows(board.tasks, review) { Card(it) } }
+                        }
+                    }
+                    AnimatedVisibility(activeTasks.isEmpty() && !state.loading, enter = rowsEnter(), exit = rowsExit()) {
                         NoticeInfoCard("暂无待办", "点击添加，或从通知详情转为待办。")
                     }
                     AnimatedVisibility(pending.isNotEmpty(), enter = rowsEnter(), exit = rowsExit()) {
@@ -233,7 +242,7 @@ internal fun NoticesPage(
                     }
                     AnimatedVisibility(history.isNotEmpty(), enter = rowsEnter(), exit = rowsExit()) {
                         Column {
-                            FoldableSectionHeader("已完成与已过期", "${history.size} 项", historyOpen) { historyOpen = !historyOpen }
+                            FoldableSectionHeader(if (history.any { it.task.cancelled }) "历史 · 已完成、过期或取消" else "已完成与已过期", "${history.size} 项", historyOpen) { historyOpen = !historyOpen }
                             RevealRows(historyOpen) {
                                 var limit by remember { mutableIntStateOf(25) }
                                 TaskRows(board.tasks.asReversed(), history.asReversed().take(limit)) { Card(it) }
@@ -366,6 +375,7 @@ private fun NoticeMessageCard(message: String, onDismiss: () -> Unit) {
 private fun NoticeRow(notice: NoticeEntity, onClick: () -> Unit, sources: String, pinned: Boolean) {
     val manager = LocalSelection.current
     val actions = LocalNoticeActions.current
+    val unmatched = notice.identity in LocalTasks.current.inbox.unmatched
     val flag = actions.flag(notice)
     val selected = notice.identity in manager.selected || actions.reading == notice.identity
     val highlight by animateFloatAsState(if (selected) .12f else 0f, Motion.release(), label = "通知选中")
@@ -412,7 +422,7 @@ private fun NoticeRow(notice: NoticeEntity, onClick: () -> Unit, sources: String
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                (if (pinned) "置顶 · " else "") + (if (flag?.savedAt != null) "★ " else "") + notice.title,
+                (if (unmatched) "待核对 · " else "") + (if (pinned) "置顶 · " else "") + (if (flag?.savedAt != null) "★ " else "") + notice.title,
                 color = scheme.onSurface,
                 style = fonts.body1,
                 fontWeight = if (notice.isRead) FontWeight.Medium else FontWeight.Bold,
@@ -566,7 +576,7 @@ internal fun AssignmentDetailPage(
             Text("以上为 Canvas 原始信息，提醒采用下方的本机设置", style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
         }
         if (row != null) TaskSummary(row)
-        if (row != null && assignment.canMarkComplete()) {
+        if (row != null && !row.task.cancelled && assignment.canMarkComplete()) {
             if (assignment.locallyCompleted) {
                 Text("已在本机标记完成", color = Color(0xFF22A06B), style = fonts.footnote1)
             }
@@ -660,8 +670,10 @@ internal fun NoticeDetailPage(
         if (!school) {
             val tasks = LocalTasks.current
             val row = tasks.inbox.byNotice[notice.identity]
-            if (row != null) TaskSummary(row)
-            else notice.asTodo()?.let { draft -> HyperChip("转为待办") { tasks.edit(draft) } }
+            var correction by remember(notice.identity) { mutableStateOf(false) }
+            if (row != null) TaskSummary(row) else Evidence(null, notice)
+            if (correction) CorrectionDialog(notice, { correction = false }, onClose)
+            HyperChip(if (row == null) "转为待办或纠错" else "识别纠错", Modifier.fillMaxWidth()) { correction = true }
         }
         if (!device && !school) Text(
             "附件和完整排版请打开原文查看。",
@@ -704,9 +716,14 @@ private fun TaskSummary(row: TaskRow) {
         .filter { it.isNotBlank() }.joinToString(" · ")
     NoticeInfoCard(if (task.edited) task.title else "待办 · " + row.sources,
         summary + if (task.done) " · 已完成" else "")
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        HyperChip("编辑待办") { tasks.edit(task) }
-        if (row.assignment?.canMarkComplete() != true &&
+    Evidence(row)
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        HyperChip(when {
+            task.cancelled -> "编辑并恢复"
+            task.review.isNotBlank() -> "核对待办"
+            else -> "编辑待办"
+        }) { tasks.edit(task) }
+        if (!task.cancelled && row.assignment?.canMarkComplete() != true &&
             row.assignment?.completedByCanvas(System.currentTimeMillis()) != true) {
             HyperChip(if (task.done) "撤销完成" else "标记完成") { tasks.toggle(row) }
         }

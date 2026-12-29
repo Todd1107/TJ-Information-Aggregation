@@ -2,18 +2,35 @@ package com.toddvibeslop.tjinformationaggregation.notices
 
 import com.toddvibeslop.tjinformationaggregation.notices.data.NoticeEntity
 
-internal const val CHAT_WINDOW = 180_000L
+internal const val CHAT_WINDOW = 600_000L
 
 internal data class ChatSeries(val rows: List<NoticeEntity>, val combined: NoticeEntity, val hit: Recognition?) {
     fun extend(next: NoticeEntity, courses: List<String>): ChatSeries? {
         val first = rows.first()
-        if (rows.size >= 5 || next.postedAtEpochMs !in rows.last().postedAtEpochMs..first.postedAtEpochMs + CHAT_WINDOW ||
-            combined.body.length + next.body.length >= 5000 || rows.any { it.remoteId == next.remoteId } ||
-            !canExtendChat(combined.body, next.body)) return null
+        if (rows.size >= 12 || next.postedAtEpochMs !in rows.last().postedAtEpochMs..first.postedAtEpochMs + CHAT_WINDOW ||
+            combined.body.length + next.body.length >= 5000 || rows.any { it.remoteId == next.remoteId }) return null
+        val leading = hit == null && !canStartChat(combined.body) && rows.all { leadingDetail(it.body) }
+        if (leading) {
+            if (rows.size > 3 || next.postedAtEpochMs - first.postedAtEpochMs > 120_000 ||
+                !leadingDetail(next.body) && !canStartChat(next.body)) return null
+        } else if (!canExtendChat(combined.body, next.body)) return null
+        if (hasRevision(next.body) || first.date() != next.date()) return null
+        if (hit?.kind != null) {
+            if (hit.kind == HOMEWORK && differentWork(hit.title, next.body)) return null
+            val other = next.classify(courses)
+            if (other?.kind != null) {
+                if (hit.day != null && other.day != null && other.day != hit.day) return null
+                if (hit.time != null && other.time != null && other.time != hit.time) return null
+                val type = when (hit.kind) { MEETING -> meeting; TALK -> lecture; else -> null }
+                if (type != null && type.containsMatchIn(next.body) &&
+                    type.find(combined.body)?.value != type.find(next.body)?.value) return null
+            }
+        }
         val body = combined.body + "\n" + next.body
         val item = first.copy(body = body, summary = CanvasHtml.summary(body),
             isRead = combined.isRead && next.isRead)
         val merged = item.classify(courses)
+        if (leading && !leadingDetail(next.body) && merged?.kind == null) return null
         if (hit?.kind != null && merged?.kind != hit.kind) return null
         if (hit != null && merged == null) return null
         return ChatSeries(rows + next, item, merged)
@@ -40,8 +57,11 @@ internal class ChatSeriesBuffer {
         val previous = key?.let { active[it] }
         if (previous != null && previous.rows.any { it.remoteId == row.remoteId }) return previous
         val extended = previous?.extend(row, courses)
-        val series = extended ?: ChatSeries(listOf(row), row, row.classify(courses))
-        if (key != null && (extended != null || canStartChat(row.body))) {
+        // An otherwise unrecognizable correction can only follow an accepted item in this thread.
+        val followUp = previous?.hit?.kind != null && row.postedAtEpochMs in
+            previous.combined.postedAtEpochMs..previous.combined.postedAtEpochMs + CHAT_WINDOW
+        val series = extended ?: ChatSeries(listOf(row), row, row.classify(courses, followUp))
+        if (key != null && (extended != null || canStartChat(row.body) || leadingDetail(row.body) || series.hit != null && hasRevision(row.body))) {
             active.remove(key)
             active[key] = series
             if (active.size > 64) active.remove(active.keys.first())

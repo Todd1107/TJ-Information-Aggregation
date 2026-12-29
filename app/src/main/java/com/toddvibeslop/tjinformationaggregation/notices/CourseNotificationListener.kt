@@ -22,6 +22,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 internal enum class PushSource(val packageName: String, val label: String, val chat: Boolean = false) {
     Learning("com.chaoxing.mobile", "学习通"),
@@ -96,7 +98,9 @@ class CourseNotificationListener : NotificationListenerService() {
     private val handled = object : LinkedHashMap<String, String>(256, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 256
     }
-    private val fragments = ChatSeriesBuffer()
+    private val chatLock = Mutex()
+    private var filters: List<FilterRule>? = null
+    private var fragments = ChatSeriesBuffer()
     private var expiry: kotlinx.coroutines.Job? = null
 
     private fun trimFragments() {
@@ -160,7 +164,7 @@ class CourseNotificationListener : NotificationListenerService() {
         }
         connected = true
         for (platform in enabled) {
-            val entries = current.filter { it.packageName == platform.packageName }
+            val entries = current.filter { it.packageName == platform.packageName }.sortedBy { it.postTime }
             val count = entries.count { capture(platform, it) }
             checks[platform] = when {
                 entries.isEmpty() -> "监听已连接 · 通知栏暂无消息"
@@ -216,19 +220,34 @@ class CourseNotificationListener : NotificationListenerService() {
         if (source.chat) {
             scope.launch {
                 try {
-                    val parts = chatParts(sbn.notification, base).filterNot { handled.containsKey(it.remoteId) }
-                    if (parts.isEmpty()) return@launch
-                    val courses = courses()
-                    for (part in parts) {
-                        if (!hasNotificationAccess(applicationContext) || !pushSettings(applicationContext)
-                                .getBoolean(source.packageName, false)) break
-                        val batch = fragments.add(part, courses)
-                        trimFragments()
-                        if (batch.hit == null) continue
-                        for (row in batch.rows) {
-                            if (handled.containsKey(row.remoteId)) continue
-                            if (saveDeviceNotice(NoticesDatabase.get(applicationContext), row)) changes.trySend(Unit)
-                            handled[row.remoteId] = row.contentHash
+                    chatLock.withLock {
+                        val rules = recognitionRules(applicationContext)
+                        val parts = chatParts(sbn.notification, base).filter { !handled.containsKey(it.remoteId) && rules.allows(it) }
+                            .sortedBy { it.postedAtEpochMs }
+                        if (parts.isEmpty()) return@launch
+                        val courses = rules.names(courses())
+                        val database = NoticesDatabase.get(applicationContext)
+                        // Rebuild the short window after a listener restart or a rule change.
+                        if (filters != rules.entries) {
+                            val buffer = ChatSeriesBuffer()
+                            for (item in database.noticeDao().recentDevice(DEVICE_SOURCE, DEVICE_ACCOUNT,
+                                System.currentTimeMillis() - CHAT_WINDOW).asReversed()) {
+                                if (item.isChat && rules.allows(item)) buffer.add(item, courses)
+                            }
+                            filters = rules.entries
+                            fragments = buffer
+                        }
+                        for (part in parts) {
+                            if (!hasNotificationAccess(applicationContext) || !pushSettings(applicationContext)
+                                    .getBoolean(source.packageName, false)) break
+                            val batch = fragments.add(part, courses)
+                            trimFragments()
+                            if (batch.hit == null) continue
+                            for (row in batch.rows) {
+                                if (handled.containsKey(row.remoteId)) continue
+                                if (saveDeviceNotice(database, row)) changes.trySend(Unit)
+                                handled[row.remoteId] = row.contentHash
+                            }
                         }
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -316,7 +335,7 @@ internal fun chatParts(notification: Notification, base: NoticeEntity): List<Not
     fun part(line: String, author: String?, timestamp: Long): NoticeEntity? {
         val value = line.trim().take(5000)
         val match = if (author == null) prefix.find(value)?.takeUnless {
-            it.groupValues[1].contains(Regex("时间|截止|地点|通知|作业|会议|讲座|安排|\\d$"))
+            it.groupValues[1].contains(Regex("时间|截止|地点|通知|作业|会议|讲座|安排|附件|要求|格式|补充|提交|教室|地址|\\d$"))
         } else null
         val body = if (match != null) value.drop(match.value.length) else value
         if (body.isBlank() || sensitiveChat(group) || sensitiveChat(value) || sensitiveChat(author.orEmpty())) return null
@@ -328,12 +347,17 @@ internal fun chatParts(notification: Notification, base: NoticeEntity): List<Not
         return base.copy(remoteId = hash, contentHash = hash, title = group, author = sender?.take(100),
             body = body, summary = CanvasHtml.summary(body), postedAtEpochMs = time, createdAtEpochMs = time)
     }
-    if (chat.isNotEmpty()) return chat.mapNotNull { message ->
+    // Some senders use the same timestamp for every line. Preserve their original order
+    // across Room reloads without modifying the publication time or the content identity.
+    if (chat.isNotEmpty()) return chat.mapIndexedNotNull { index, message ->
         part(message.text?.toString().orEmpty(), message.senderPerson?.name?.toString(), message.timestamp)
+            ?.let { it.copy(createdAtEpochMs = it.postedAtEpochMs + index) }
     }
     val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
     return if (lines.isNullOrEmpty()) listOfNotNull(part(base.body, null, base.postedAtEpochMs))
-        else lines.mapNotNull { part(it.toString(), null, base.postedAtEpochMs) }
+        else lines.mapIndexedNotNull { index, line ->
+            part(line.toString(), null, base.postedAtEpochMs)?.copy(createdAtEpochMs = base.postedAtEpochMs + index)
+        }
 }
 
 internal suspend fun saveDeviceNotice(database: NoticesDatabase, item: NoticeEntity): Boolean =

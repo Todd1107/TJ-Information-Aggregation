@@ -152,6 +152,10 @@ interface NoticeDao {
     )
     suspend fun listNotices(sourceId: String, accountKey: String): List<NoticeEntity>
 
+    @Query("""SELECT * FROM notices WHERE sourceId = :source AND accountKey = :account
+        AND postedAtEpochMs >= :since ORDER BY postedAtEpochMs DESC, createdAtEpochMs DESC LIMIT 128""")
+    suspend fun recentDevice(source: String, account: String, since: Long): List<NoticeEntity>
+
     @Query(
         """SELECT * FROM notices
            WHERE sourceId = :sourceId AND accountKey = :accountKey AND remoteId = :remoteId LIMIT 1""",

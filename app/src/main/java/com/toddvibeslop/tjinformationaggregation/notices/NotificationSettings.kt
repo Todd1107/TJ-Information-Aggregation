@@ -72,6 +72,7 @@ internal fun NotificationSettings(
                 ActionCard(source.label, "$health\n$recent", "打开") { openCourseApp(context, source.packageName) }
             }
         }
+        RecognitionSettings()
         RuleSettings()
         SettingsSection("活动提醒") {
             SuperSwitch(courseOn, { active ->

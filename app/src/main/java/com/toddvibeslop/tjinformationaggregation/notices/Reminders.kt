@@ -89,13 +89,14 @@ internal object Reminders {
                 val active = mutableSetOf<String>()
                 val cancel = mutableSetOf<String>()
                 val changes = prefs.edit()
+                val rules = recognitionRules(context)
                 val activeCanvas = CanvasCredentialStore(context).load()?.accountKey
                 for (source in listOf(CANVAS_SOURCE_ID, ONE_SOURCE_ID)) {
                     for (account in dao.accounts(source)) {
                         if (source == CANVAS_SOURCE_ID && account != activeCanvas) continue
                         if (source == ONE_SOURCE_ID && onePrefs(context).getString("account", null) != account) continue
                         val prefix = "$account/$source/"
-                        val notices = dao.listNotices(source, account)
+                        val notices = dao.listNotices(source, account).filter(rules::allows)
                         val newest = notices.maxOfOrNull { it.firstSeenAtEpochMs } ?: 0L
                         val cutoff = prefs.getLong(prefix + "seen", newest)
                         val fresh = notices.filter {

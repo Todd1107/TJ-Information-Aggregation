@@ -74,7 +74,7 @@ internal suspend fun renderWidgets(context: Context, widgets: Map<Int, Int>, ite
     val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     val tasks = if (R.layout.widget_overview !in widgets.values) emptyList() else runCatching {
         (board ?: readInbox(context)).tasks.filter {
-            it.task.kind == HOMEWORK && !it.task.done && (it.task.epoch ?: Long.MAX_VALUE) > now
+            it.task.kind == HOMEWORK && !it.task.done && !it.task.cancelled && it.task.review.isBlank() && (it.task.epoch ?: Long.MAX_VALUE) > now
         }
     }.getOrDefault(emptyList())
     val openTasks = PendingIntent.getActivity(context, 52,
