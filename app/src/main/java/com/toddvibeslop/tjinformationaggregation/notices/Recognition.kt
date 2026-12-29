@@ -47,6 +47,72 @@ private val schoolTopic = Regex("课件|上课|通知|报名|查收|考试|讲�
 private val sentences = Regex("[。！!，,；\\n]")
 private val leading = Regex("""^(?:各位同学(?:们)?好?|同学们好|大家好|请大家|通知|转发|请各位同学|[，,。！!：:\s]){1,32}""")
 
+// Require an actual instruction or announcement. A topic word, date, @all or a role in a
+// nickname alone is not evidence, especially in casual groups.
+private val conversation = Regex(
+    """^(?:我(?!校|院|系|部|班|们将|们定于|们将于|们于)|你(?!们好)|他|她|咱俩|本人|听说|据说|求问|有没有|有谁|谁能|谁有|谁去|能不能|好像|感觉|刚才我)|""" +
+        """在哪[儿里]?|怎么(?:办|交|写|选|报名|去)|什么时[候间]|哪天|多少分|几号交|几点(?:开始|开会|考试)|咋办|写完了|写不完|没写完|不想去|哈哈|笑死|好难|[吗嘛呢呀吧啊哦啦哎][！!。~～]*$"""
+)
+// In a student question the teacher is the addressee, not the author. Read the whole
+// notification, since QQ/WeChat often omit the last sentence or its question mark.
+private val asksStaff = Regex(
+    """请问|请教(?:一下|您|老师|助教)|想问|问一?下|想咨询|想确认|求问|求解答|打扰(?:了|一下|您)|""" +
+        """(?:^|[\s，,。！!])@?[^\s，,。！!]{0,14}(?:老师|助教|教授|辅导员|学委)(?:您好|你好|好[，,\s]|[，,：:\s]+(?:我|咱|这|那|能|您|请|想|作业|实验|上次|今天|明天))|""" +
+        """(?:老师|助教|教授)[，,：:\s]*(?:能否|可否|麻烦|请帮|我想|您看|请您)"""
+)
+private val queryWords = Regex(
+    """什么时候|什么时间|什么要求|什么格式|什么方式|什么地方|什么平台|怎么|如何(?:交|提交|上传|填写|报名)|""" +
+        """需不需要|要不要|可不可以|能不能|行不行|是不是|有没有|算不算|会不会|可否|能否|是否(?:要|需|可以|能)|""" +
+        """几时|几点|哪[一天里个种节门]|有谁知道|谁知道|还要交|[吗嘛](?=[\s。！!，,、~～；;]|$)|[么][\s。！!，,~～]*$"""
+)
+private val directMention = Regex("""@[^\s，,。！!]{0,18}(?:老师|助教|教授|辅导员|学委)""")
+private fun studentQuestion(raw: String): Boolean {
+    val text = raw.replace(atAll, "")
+    if (asksStaff.containsMatchIn(text)) return true
+    if (directMention.containsMatchIn(text) && !atAll.containsMatchIn(raw)) return true
+    if (!queryWords.containsMatchIn(text)) return false
+    // An official notice may contain instructions for asking questions or a FAQ link.
+    return !(atAll.containsMatchIn(raw) && formal.containsMatchIn(raw) &&
+        !text.contains('？') && !text.contains('?'))
+}
+
+private val leisure = Regex("闲聊|水群|吹水|摸鱼|开黑|吃瓜|闲扯|游戏群|拼单|二手|交友")
+private val academicGroup = Regex("课程群|教学群|班级群|班群|年级群|通知群|课代表|实验班|[0-9一二三四五六七八九十]班")
+private val formal = Regex("【[^】]{1,24}(?:通知|安排|提醒|公告)】|特此通知|现将|请(?:各位|大家|全体|同学)|请.{0,10}查收|务必|定于|现已发布|已公布|现已开放|已上传|截止(?:日期|时间)|时间[:：]|地点[:：]")
+private val academicChange = Regex("雨天课|座位安排|(?:考试|期末测试|课程|考场|教室|上课).{0,10}(?:安排|调整|变更|改为|更换|更新|发布|通知|公布|上传|开放)|(?:选课|补选|奖学金|报名).{0,10}(?:开始|开放|通知|截止|安排|申请|结束)|(?:停课|调课|补课|换教室)(?:通知|安排|一天|一周|一次)")
+private val taskInstruction = Regex("请.{0,24}(?:交|填|完成|准备|预习|上传)|提交|截止|截至|上交|布置|发布|预习|填写|每组|下节课|交到|上传|前交|需交|发群|按时|务必")
+private val personalReply = Regex("我记得|好像|应该是|应该要|说的|没说|说过|刚说|不是说|好像是|好像要|听说|据说|我觉得|印象里|好像在|没听|不清楚|忘了|才知道|不确定|不知道|原来是|以为|有没有人")
+private val eventInstruction = Regex("召开|举办|举行|准时|务必|定于|请.{0,12}(?:参加|出席|到场|参会)|主讲人|地点[:：]|会议时间|讲座时间")
+private val shortMeeting = Regex("""^(?:今天|明天|后天|今晚|明晚|[本下这]?周[一二三四五六日天])?(?:上午|下午|晚上|中午)?\s*\d{1,2}(?:[:：]\d{2}|点半?)\s*(?:开会|开班会|组会|例会)[。!！]?$""")
+
+private fun acceptChat(text: String, raw: String, group: String, sender: String, course: String,
+                       candidate: String?, dated: Boolean, practice: Boolean, optional: Boolean): Boolean {
+    val trusted = teacher.containsMatchIn(sender) || academicGroup.containsMatchIn(group) ||
+        (course.isNotBlank() && (group.contains(course, true) || sender.contains(course, true)))
+    val broadcast = atAll.containsMatchIn(raw)
+    val announcement = formal.containsMatchIn(raw) ||
+        (broadcast && "发布" in text && "申请" in text && "项目" in text)
+    val dedicated = trusted || broadcast
+    if ((conversation.containsMatchIn(text) || personalReply.containsMatchIn(text)) && !(announcement && (dedicated || text.length >= 45))) return false
+    if (leisure.containsMatchIn(group) && !practice && !(announcement && (broadcast || trusted))) return false
+    return when (candidate) {
+        HOMEWORK -> taskInstruction.containsMatchIn(text) || (dedicated && (dated || action.containsMatchIn(text))) ||
+            (announcement && assignment.containsMatchIn(text))
+        MEETING, TALK -> practice || (dated && (dedicated || announcement || optional ||
+            eventInstruction.containsMatchIn(text) || shortMeeting.matches(text))) ||
+            requiredAttendance.containsMatchIn(text) || (dedicated && eventInstruction.containsMatchIn(text))
+        OTHER -> dedicated && instruction.containsMatchIn(text)
+        else -> academicChange.containsMatchIn(text) ||
+            (bulletin.containsMatchIn(text) && (announcement || (dedicated && (dated || action.containsMatchIn(text))) ||
+                (dated && revisedSchedule.containsMatchIn(text)))) ||
+            (revised.containsMatchIn(text) && (lecture.containsMatchIn(text) || meeting.containsMatchIn(text))) ||
+            (trusted && schoolTopic.containsMatchIn(text) && materialUpdate.containsMatchIn(text))
+    }
+}
+
+private val revisedSchedule = Regex("停课|调课|补课|换教室|改到|调整|更换|变更|截止")
+private val materialUpdate = Regex("更新|上传|发布|查收|开放|发放|下载|变更|调整|截止")
+
 private fun readDay(text: String, base: LocalDate): LocalDate? {
     val explicit = calendarDate.findAll(text).firstOrNull {
         it.groupValues[1].isNotEmpty() || it.value.any { c -> c in "月日号" } ||
@@ -81,12 +147,51 @@ private fun readClock(match: MatchResult, afternoon: Boolean = false): LocalTime
     return LocalTime.of(hour, m.toIntOrNull() ?: if (alt == "半") 30 else alt.removeSuffix("分").toIntOrNull() ?: 0)
 }
 
+private val extraInfo = Regex(
+    """^(?:补充(?:说明)?|时间|会议时间|讲座时间|作业要求|要求|地点|教室|地址|会场|会议号|提交(?:时间|方式|格式|地点|地址)|格式|截止|截至|请.{0,8}(?:提交|上交|上传|带好|准备|签到)|记得带|统一交|交到|在.{1,12}(?:楼|馆|室|教)|于.{0,18}前交|大家.{0,12}(?:要求|记得|务必))"""
+)
+private val newTopic = Regex("""^(?:另外|另一个|还有一|其次|第二项|另请|再布置|【|@全体|@所有人)|第[一二三四五六七八九十\d]+(?:次|项|份)作业""")
+private val simpleTime = Regex("""^(?:今天|明天|明晚|今晚|后天|[下本这]?周[一二三四五六日天]|[0-9]{1,2}月[0-9]{1,2}日)?(?:上午|下午|晚上|中午)?\s*[0-9一二三四五六七八九十]{1,2}(?:[:：]\d{2}|点半?)""")
+private val commonWork = Regex("预习报告|实验报告|课程论文|课后作业|小组展示|小组作业")
+
+internal fun canStartChat(body: String): Boolean =
+    (assignment.containsMatchIn(body) || meeting.containsMatchIn(body) || lecture.containsMatchIn(body) ||
+        bulletin.containsMatchIn(body)) && !studentQuestion(body) && !sensitiveChat(body) &&
+        !noise.containsMatchIn(body) && !question.containsMatchIn(body) && !personalReply.containsMatchIn(body)
+
+internal fun canExtendChat(first: String, next: String): Boolean {
+    if (next.length > 360 || newTopic.containsMatchIn(next) || studentQuestion(next) ||
+        question.containsMatchIn(next) || noise.containsMatchIn(next) || conversation.containsMatchIn(next) ||
+        personalReply.containsMatchIn(next) || sensitiveChat(next) || cancel.containsMatchIn(next)) return false
+    if (meeting.containsMatchIn(next) && !meeting.containsMatchIn(first)) return false
+    if (lecture.containsMatchIn(next) && !lecture.containsMatchIn(first)) return false
+    val work = commonWork.find(next)?.value
+    if (work != null && work !in first) return false
+    if (work != null && "要求" in next) return true
+    // A follow-up can be a full paragraph and mention the assignment again. A relative
+    // hand-in instruction must stay with its original, even without a resolvable date.
+    val sameWork = ("作业" in first && "作业" in next) || ("报告" in first && "报告" in next) || work != null
+    if (sameWork && handInDetail.containsMatchIn(next) && !separateWork.containsMatchIn(next)) return true
+    if (next.startsWith("提交") && !assignment.containsMatchIn(first)) return false
+    return extraInfo.containsMatchIn(next) || simpleTime.containsMatchIn(next) ||
+        (assignment.containsMatchIn(first) && next.length <= 60 &&
+            (dayHint.containsMatchIn(next) || clock.containsMatchIn(next)) && dueHint.containsMatchIn(next))
+}
+
+private val handInDetail = Regex(
+    "交.{0,8}时间|时间.{0,14}(?:交|之前|截止)|(?:作业|报告).{0,20}(?:之前|截止|交给|交到|提交方式)|" +
+        "(?:之前|以前).{0,10}(?:交|发到|上传)|(?:截止|截至|收取|提交).{0,8}(?:时间|地点|方式|格式)"
+)
+private val separateWork = Regex("另[一有]|新(?:的)?作业|下(?:一)?次作业|下(?:一)?份报告|再布置|第二份|第二项|其他作业|另一门")
+private val dayHint = Regex("今天|明天|后天|[本下这]?周[一二三四五六日天]|本周|下周")
+private val dueHint = Regex("之前交|前提交|截止|交到|上传至")
+
 // Chat is opt-in. A sender or a course match alone must never make a conversation eligible.
 internal fun recognize(body: String, base: LocalDate, group: String = "", sender: String = "",
                        courses: List<String> = emptyList(), chat: Boolean = false): Recognition? {
     val raw = body.take(5000).replace(stripLink, "链接").replace('\u2005',' ').trim()
     val text = raw.replace(atAll, "").replace(leading, "").trim()
-    if (text.isEmpty() || (chat && sensitiveChat(text))) return null
+    if (text.isEmpty() || (chat && (sensitiveChat(raw) || studentQuestion(raw)))) return null
     val course = courses.firstOrNull {
         it.length >= 2 && (group.contains(it,true) || text.contains(it,true) || sender.contains(it,true))
     }.orEmpty()
@@ -117,9 +222,8 @@ internal fun recognize(body: String, base: LocalDate, group: String = "", sender
     val optional = !practiceClass && (candidate == MEETING || candidate == TALK) &&
         invitation.containsMatchIn(text) && !requiredAttendance.containsMatchIn(text)
     val kind = candidate.takeUnless { optional }
-    if (chat && kind == null && !optional && (negative || !(bulletin.containsMatchIn(text) ||
-        (revised.containsMatchIn(text) && (lecture.containsMatchIn(text) || meeting.containsMatchIn(text))) ||
-        context >= 2 && schoolTopic.containsMatchIn(text)))) return null
+    if (chat && (negative || !acceptChat(text, raw, group, sender, course, candidate, dated, practiceClass, optional)))
+        return null
 
     val start = first?.let { readClock(it) }
     val end = if (first != null && start != null) {

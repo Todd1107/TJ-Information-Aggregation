@@ -55,7 +55,10 @@ internal fun pushStatus(source: PushSource, enabled: Boolean, access: Boolean): 
 // Called on the main thread. A suspended or revoked listener cannot query the notification tray.
 internal fun refreshDeviceNotices(context: Context, source: PushSource? = null) {
     val prefs = pushSettings(context)
-    if (!PushSource.entries.any { (source == null || source == it) && prefs.getBoolean(it.packageName, false) }) return
+    val capture = GroupCapture.get(context)
+    if (capture.startedAt == 0L && !PushSource.entries.any {
+            (source == null || source == it) && prefs.getBoolean(it.packageName, false)
+        }) return
     if (!hasNotificationAccess(context)) return
     if (listener.get()?.scan(source) == true) return
     val now = SystemClock.elapsedRealtime()
@@ -68,7 +71,7 @@ internal fun refreshDeviceNotices(context: Context, source: PushSource? = null) 
         val app = context.applicationContext
         Handler(Looper.getMainLooper()).postDelayed({
             if (!connected && lastAttempt == now && hasNotificationAccess(app) &&
-                PushSource.entries.any { prefs.getBoolean(it.packageName, false) }) {
+                (capture.startedAt > 0L || PushSource.entries.any { prefs.getBoolean(it.packageName, false) })) {
                 runCatching { NotificationListenerService.requestUnbind(component) }
                 runCatching { NotificationListenerService.requestRebind(component) }
             }
@@ -93,6 +96,19 @@ class CourseNotificationListener : NotificationListenerService() {
     private val handled = object : LinkedHashMap<String, String>(256, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 256
     }
+    private val fragments = ChatSeriesBuffer()
+    private var expiry: kotlinx.coroutines.Job? = null
+
+    private fun trimFragments() {
+        if (!fragments.pending || expiry?.isActive == true) return
+        expiry = scope.launch {
+            while (fragments.pending) {
+                kotlinx.coroutines.delay(CHAT_WINDOW + 1)
+                fragments.expire(System.currentTimeMillis())
+            }
+        }
+    }
+
     private var coursesLoaded = -60_000L
     private var courseNames = emptyList<String>()
     private val changes = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
@@ -176,7 +192,22 @@ class CourseNotificationListener : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         val source = PushSource.entries.firstOrNull { it.packageName == sbn.packageName } ?: return
-        if (!hasNotificationAccess(this) || !pushSettings(this).getBoolean(source.packageName, false)) return
+        val normal = pushSettings(this).getBoolean(source.packageName, false)
+        val archive = if (source.chat) GroupCapture.get(this) else null
+        val session = archive?.startedAt ?: 0L
+        if ((!normal && session == 0L) || !hasNotificationAccess(this)) return
+        // Developer capture is opt-in and independent. Manual tray scans never backfill it.
+        if (archive != null && session > 0L) scope.launch {
+            try {
+                if (hasNotificationAccess(applicationContext))
+                    archive.capture(source, sbn.notification, sbn.postTime, sbn.id, session)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                archive.reportFailure()
+            }
+        }
+        if (!normal) return
         if (capture(source, sbn)) checks.remove(source)
     }
 
@@ -189,13 +220,16 @@ class CourseNotificationListener : NotificationListenerService() {
                     if (parts.isEmpty()) return@launch
                     val courses = courses()
                     for (part in parts) {
-                        val day = java.time.Instant.ofEpochMilli(part.postedAtEpochMs)
-                            .atZone(com.toddvibeslop.tjinformationaggregation.campusZone).toLocalDate()
-                        if (recognize(part.body, day, part.title, part.author.orEmpty(), courses, chat = true) == null) continue
                         if (!hasNotificationAccess(applicationContext) || !pushSettings(applicationContext)
                                 .getBoolean(source.packageName, false)) break
-                        if (saveDeviceNotice(NoticesDatabase.get(applicationContext), part)) changes.trySend(Unit)
-                        handled[part.remoteId] = part.contentHash
+                        val batch = fragments.add(part, courses)
+                        trimFragments()
+                        if (batch.hit == null) continue
+                        for (row in batch.rows) {
+                            if (handled.containsKey(row.remoteId)) continue
+                            if (saveDeviceNotice(NoticesDatabase.get(applicationContext), row)) changes.trySend(Unit)
+                            handled[row.remoteId] = row.contentHash
+                        }
                     }
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e

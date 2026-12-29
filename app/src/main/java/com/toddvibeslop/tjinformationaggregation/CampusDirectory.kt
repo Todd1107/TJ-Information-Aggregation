@@ -213,7 +213,7 @@ internal fun ListenerSettings() {
                 context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             }
         }
-        Text("微信和 QQ 仅保存识别到的学习通知，可能包含群名、昵称和正文。无法读取聊天记录或隐藏的内容。关闭后停止收集，保留已有记录。",
+        Text("常规监听仅保存筛选后的微信和 QQ 学习消息，无法读取聊天记录或隐藏的正文。关闭后保留已有记录。开发者模式下的指定群收集由独立开关控制。",
             Modifier.padding(horizontal = 16.dp), style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
     }
 }

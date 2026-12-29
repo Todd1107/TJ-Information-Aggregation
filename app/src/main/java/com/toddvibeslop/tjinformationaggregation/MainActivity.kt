@@ -252,8 +252,6 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         var original by remember { mutableStateOf<NoticeEntity?>(null) }
         var selectedNoticeId by rememberSaveable { mutableStateOf<Triple<String, String, String>?>(null) }
         val inboxNotices = remember(noticesState.notices, deviceNotices) { noticesState.notices + deviceNotices }
-        val allNotices = remember(inboxNotices, schoolNotices) { inboxNotices + schoolNotices.orEmpty() }
-        val selectedNotice = allNotices.firstOrNull { it.identity == selectedNoticeId }
         val courses = remember(timetable) { timetable?.courses.orEmpty().map { it.name } }
         val board = key(store, account, noticesState.syncState?.accountKey) {
             val result by produceState(Inbox(), inboxNotices, noticesState.assignments, courses, edits, today) {
@@ -261,8 +259,16 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
             }
             result
         }
-        val grouped = remember(board.messages) {
-            board.messages.flatMap { group -> group.map { it.identity to group } }.toMap()
+        val visibleDeviceNotices = remember(deviceNotices, board) { deviceNotices.filter(board::accepts).map(board::display) }
+        val allNotices = remember(noticesState.notices, visibleDeviceNotices, schoolNotices) {
+            noticesState.notices + visibleDeviceNotices + schoolNotices.orEmpty()
+        }
+        val selectedNotice = allNotices.firstOrNull { it.identity == selectedNoticeId }
+        val grouped = remember(board) {
+            (board.messages + board.tasks.map { it.notices }).flatMap { group ->
+                val originals = group.flatMap(board::originals)
+                group.map { it.identity to originals }
+            }.toMap()
         }
         fun markRead(item: NoticeEntity, read: Boolean) {
             scope.launch {
@@ -381,7 +387,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         Box(Modifier.fillMaxSize().background(scheme.background)) {
             val profilePane: @Composable () -> Unit = {
                 SecondaryPage(visible = manageOpen) {
-                    NotificationSettings(noticesState, deviceNotices, onClose = { if (profileRoute == ProfileRoute.Notifications) profileRoute = null },
+                    NotificationSettings(noticesState, visibleDeviceNotices, onClose = { if (profileRoute == ProfileRoute.Notifications) profileRoute = null },
                         onCanvas = { canvasSettingsOpen = true })
                 }
                 SecondaryPage(visible = schoolOpen) {

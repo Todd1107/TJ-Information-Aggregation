@@ -81,6 +81,121 @@ class InboxTest {
         assertEquals(HOMEWORK, recognize("请明天提交作业，欢迎提问", day, chat = true)?.kind)
     }
 
+    @Test fun looseWordsAndPersonalPlansAreNotAnnouncements() {
+        for (text in listOf("我已经到考场了", "考场", "你准备好明天开会了吗", "我今晚7点开会",
+            "我想申请奖学金", "我也要选课", "谁去听明天的讲座", "今天作业好难", "考场在哪",
+            "下周的论文好难写", "我明天去签到", "他明天参加会议", "听说停课了")) {
+            assertNull(text, recognize(text, day, "课程群", "助教", chat = true))
+        }
+        assertNull(recognize("今晚7点开会", day, "周末闲聊", chat = true))
+        assertNotNull(recognize("考场调整为南楼二层，请同学们查收", day, chat = true))
+        assertNotNull(recognize("明天停课", day, chat = true))
+        assertNotNull(recognize("请在周五前提交实验报告", day, chat = true))
+    }
+
+    @Test fun cachedChatRemovedBeforeGroupingAndSearchButManualCorrectionsAreSafe() {
+        val stale = message(PushSource.QQ, "我今晚七点开会")
+        val other = message(PushSource.Learning, stale.body)
+        val board = inbox(listOf(stale, other), emptyList(), emptyList(), emptyList(), now)
+        assertFalse(board.accepts(stale))
+        assertTrue(board.accepts(other))
+        assertEquals(listOf(other), board.tasks.single().notices)
+        assertTrue(board.messages.isEmpty())
+        val old = Todo(stale.taskId(), "会议", MEETING, day.toString(), "19:00")
+        val removed = inbox(listOf(stale), emptyList(), emptyList(), listOf(old), now)
+        assertTrue(removed.tasks.isEmpty())
+        assertTrue(removed.appointments.isEmpty())
+        val edited = inbox(listOf(stale), emptyList(), emptyList(), listOf(old.copy(edited = true)), now)
+        assertTrue(edited.accepts(stale))
+        assertEquals("19:00", edited.appointments.single().startTime)
+    }
+
+    @Test fun questionsToStaffNeverBecomeAnnouncementsOrTasks() {
+        for (body in listOf(
+            "@张老师 请问实训材料需要交电子版还是纸质版",
+            "老师您好，明天的会议能否请假",
+            "助教，实验报告要交到哪一个平台，后面还有很长的一段说明文字",
+            "想确认一下本次作业的时间，可以在周末之前交",
+            "老师好，刚刚发的材料需要我们每组准备两份",
+            "请问什么时候提交预习报告",
+            "本次作业需要在什么时间之前交",
+            "实验报告要交几份吗", "考试时间是下周一吗，刚才没听清楚，麻烦再说一遍，谢谢",
+            "明天的习题课需不需要提前报名",
+        )) {
+            assertNull(body, recognize(body, day, "材料学课程群", "学生", listOf("材料学"), true))
+        }
+        assertEquals(HOMEWORK, recognize("@全体成员 请同学们周四前提交作业，有问题请咨询助教", day,
+            "材料学课程群", "老师", chat = true)?.kind)
+        assertEquals(TALK, recognize("明天14:00习题课自愿报名，欢迎大家提问", day, chat = true)?.kind)
+    }
+
+    @Test fun eventFragmentsShareOneDetailAndOneScheduleSlot() {
+        fun part(body: String, delay: Long) =
+            message(PushSource.QQ, body, now + delay, "材料学一班").copy(author = "助教")
+        val first = part("明天开班会，请大家准时参加", 0)
+        val time = part("时间：下午2:00-3:00", 5000)
+        val place = part("地点：南楼 202", 10000)
+        val question = part("老师您好，会议需要签到吗", 12000).copy(author = "学生")
+        val board = inbox(listOf(place, first, question, time), emptyList(), emptyList(), emptyList(), now)
+        val task = board.tasks.single().task
+        assertEquals(first.taskId(), task.id)
+        assertEquals(day.plusDays(1).toString(), task.day)
+        assertEquals("14:00", task.time)
+        assertEquals("15:00", task.end)
+        assertEquals("南楼 202", task.place)
+        assertEquals(1, board.appointments.size)
+        assertEquals(listOf(first, time, place), board.originals(first))
+        assertTrue(board.display(first).body.endsWith(place.body))
+        assertFalse(board.accepts(question))
+        assertFalse(board.accepts(time))
+    }
+
+    @Test fun keepIndependentSpeakersAndTasksSeparate() {
+        val first = message(PushSource.WeChat, "请同学们提交实验报告", now).copy(author = "陈老师")
+        val deadline = first.copy(body = "截止时间：明天 18:00", remoteId = "part", postedAtEpochMs = now + 500)
+        for (unrelated in listOf(deadline.copy(author = "学生"), deadline.copy(author = null),
+            deadline.copy(title = "另一个群"), deadline.copy(courseId = PushSource.QQ.packageName),
+            deadline.copy(body = "老师，截止时间是否要提前"), deadline.copy(postedAtEpochMs = now + CHAT_WINDOW + 1),
+            deadline.copy(body = "请同学们上传课程论文"), deadline.copy(body = "另一个任务，提交预习报告"))) {
+            val buffer = ChatSeriesBuffer()
+            buffer.add(first, emptyList())
+            assertEquals(listOf(unrelated), buffer.add(unrelated, emptyList()).rows)
+        }
+        val merged = inbox(listOf(first,deadline),emptyList(),emptyList(),emptyList(),now)
+        assertEquals("18:00", merged.tasks.single().task.time)
+        assertEquals(day.plusDays(1).toString(), merged.tasks.single().task.day)
+        val other = deadline.copy(body = "请同学们提交课程论文")
+        assertEquals(2, inbox(listOf(first,other),emptyList(),emptyList(),emptyList(),now).tasks.size)
+    }
+
+    @Test fun followUpParagraphWithRelativeHandInTimeIsNotAnotherHomework() {
+        val first = message(PushSource.WeChat, "大家按作业要求完成预习报告，写清实验流程并列好表格。").copy(author = "助教")
+        val second = message(PushSource.WeChat,
+            "有关作业交的时间，本周实验开始之前把报告放在讲台，大家按小组顺序整理好，记得写清班级和组号，不用单独提交电子版。",
+            now + 144000).copy(author = "助教")
+        val batch = inbox(listOf(second, first), emptyList(), emptyList(), emptyList(), now)
+        val item = batch.tasks.single()
+        assertEquals(first.taskId(), item.task.id)
+        assertNull(item.task.epoch)
+        assertEquals(first.body + "\n" + second.body, item.notices.single().body)
+        assertEquals(listOf(first, second), batch.originals(first))
+        val another = second.copy(body = "下一次作业交的时间是周四，请提交新作业")
+        assertEquals(2, inbox(listOf(first,another), emptyList(), emptyList(), emptyList(), now).tasks.size)
+    }
+
+    @Test fun weakFragmentNeedsARealFollowUpBeforeBeingRetained() {
+        val first = message(PushSource.QQ, "研究组例会", now).copy(author = "小组长")
+        val buffer = ChatSeriesBuffer()
+        assertNull(buffer.add(first, emptyList()).hit)
+        val details = first.copy(body = "时间：明天 09:00", remoteId = "time", postedAtEpochMs = now + 5000)
+        val merged = buffer.add(details, emptyList())
+        assertEquals(MEETING, merged.hit?.kind)
+        assertEquals("09:00", merged.hit?.time)
+        assertEquals(2, merged.rows.size)
+        buffer.expire(now + CHAT_WINDOW + 1)
+        assertFalse(buffer.pending)
+    }
+
     @Test fun noGreetingAdviceOrDiscussion() {
         for (s in listOf("大家晚安","在线会议结束了","有谁知道作业几点交？","有人发了新消息","请注意防范诈骗",
             "作业已收齐，谢谢大家","明天的班会取消了")) {

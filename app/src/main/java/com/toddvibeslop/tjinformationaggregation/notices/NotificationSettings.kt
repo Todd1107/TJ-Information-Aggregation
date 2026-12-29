@@ -48,6 +48,7 @@ internal fun NotificationSettings(
         precise = alarm.precise()
         AgendaReceiver.enqueue(context)
     }
+    var developer by remember { mutableStateOf(false) }
     SecondaryScreen("通知管理", onClose) {
         var access by remember { mutableStateOf(hasNotificationAccess(context)) }
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { access = hasNotificationAccess(context) }
@@ -103,6 +104,12 @@ internal fun NotificationSettings(
             }
         }
         ListenerSettings()
+        SettingsSection("开发者") {
+            val archive = remember { GroupCapture.get(context) }
+            val capture by archive.state.collectAsState()
+            ActionCard("开发者模式", if (capture.enabled || archive.startedAt > 0)
+                "正在本机收集指定群的原始通知" else "指定群原始通知与本地导出") { developer = true }
+        }
         SettingsSection("提醒") {
             var enabled by remember { mutableStateOf(prefs.getBoolean("enabled", false)) }
             SuperSwitch(enabled, { active ->
@@ -129,5 +136,8 @@ internal fun NotificationSettings(
                 }
             }
         }
+    }
+    SecondaryPage(developer) {
+        DeveloperCapturePage { developer = false }
     }
 }

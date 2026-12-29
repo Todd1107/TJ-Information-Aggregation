@@ -98,7 +98,13 @@ internal data class TaskRow(val task: Todo, val notices: List<NoticeEntity> = em
 }
 
 internal data class Inbox(val tasks: List<TaskRow> = emptyList(),
-    val messages: List<List<NoticeEntity>> = emptyList()) {
+    val messages: List<List<NoticeEntity>> = emptyList(),
+    val series: Map<Triple<String, String, String>, ChatSeries> = emptyMap()) {
+    private val visibleChat = (messages.asSequence().flatten() + tasks.asSequence().flatMap { it.notices })
+        .filter { it.isChat }.map { it.identity }.toHashSet()
+    fun accepts(item: NoticeEntity) = !item.isChat || item.identity in visibleChat
+    fun display(item: NoticeEntity) = series[item.identity]?.combined ?: item
+    fun originals(item: NoticeEntity) = series[item.identity]?.rows ?: listOf(item)
     val appointments = tasks.mapNotNull { it.task.schedule() }
     val byAssignment = tasks.mapNotNull { row -> row.assignment?.let { (it.accountKey to it.remoteId) to row } }.toMap()
     val byNotice = tasks.flatMap { row -> row.notices.map { it.identity to row } }.toMap()
@@ -110,8 +116,11 @@ internal fun NoticeEntity.recent(now: Long) = postedAtEpochMs in (now - 30L * 86
 private val punctuation = Regex("""@全体成员|@所有人|转发[:：]?|[^\p{L}\p{N}]""")
 private fun String.normalized() = lowercase().replace(punctuation, "")
 
-private fun NoticeEntity.classify(courses: List<String>): Recognition? {
-    val chat = PushSource.entries.any { it.chat && it.packageName == courseId }
+internal val NoticeEntity.isChat get() = sourceId == DEVICE_SOURCE &&
+    PushSource.entries.any { it.chat && it.packageName == courseId }
+
+internal fun NoticeEntity.classify(courses: List<String>): Recognition? {
+    val chat = isChat
     val text = if (chat) body else "$title\n$body"
     return recognize(text, Instant.ofEpochMilli(postedAtEpochMs).atZone(campusZone).toLocalDate(),
         if (chat) title else courseName, author.orEmpty(), courses, chat)
@@ -124,21 +133,39 @@ internal fun inbox(notices: List<NoticeEntity>, assignments: List<AssignmentEnti
     val tasks = mutableListOf<TaskRow>()
     val messages = mutableListOf<List<NoticeEntity>>()
     // 1 系统只进公告。必须在识别、同文归并和套用旧编辑记录之前隔离。
-    val candidates = notices.filterNot { it.sourceId == ONE_SOURCE_ID }
-        .sortedBy { it.postedAtEpochMs }.groupBy { n ->
-        val text = n.body.ifBlank { n.title }.take(5000).normalized()
-        val course = courses.firstOrNull { it.length >= 2 && (n.title.contains(it,true) || n.courseName.contains(it,true)) }
-        val context = course ?: when {
-            n.sourceId == CANVAS_SOURCE_ID -> n.courseId
-            else -> n.title.normalized()
+    // Re-evaluate cached chat rows before deduplication. Never mix rejected chat into a
+    // valid course notice, but preserve an explicit manual conversion.
+    val recognized = linkedMapOf<NoticeEntity, Recognition?>()
+    val series = mutableMapOf<Triple<String, String, String>, ChatSeries>()
+    val buffer = ChatSeriesBuffer()
+    for (item in notices.sortedBy { it.postedAtEpochMs }) {
+        if (item.sourceId == ONE_SOURCE_ID) continue
+        if (!item.isChat) {
+            recognized[item] = item.classify(courses)
+            continue
         }
-        val day = Instant.ofEpochMilli(n.postedAtEpochMs).atZone(campusZone).toLocalDate()
-        when {
-            text.length >= 12 -> "$day/$text"
-            text.length >= 6 -> "$day/$context/$text"
-            else -> "$day/${n.title.normalized()}/$text/${n.courseName}"
+        val batch = buffer.add(item, courses)
+        if (batch.rows.size > 1) {
+            val previous = series.put(batch.combined.identity, batch)
+            recognized.remove(previous?.combined ?: batch.rows.first())
         }
+        recognized[batch.combined] = batch.hit
     }
+    val candidates = recognized.keys.filter { !it.isChat || recognized[it] != null || overrides[it.taskId()]?.edited == true }
+        .sortedBy { it.postedAtEpochMs }.groupBy { n ->
+            val text = n.body.ifBlank { n.title }.take(5000).normalized()
+            val course = courses.firstOrNull { it.length >= 2 && (n.title.contains(it,true) || n.courseName.contains(it,true)) }
+            val context = course ?: when {
+                n.sourceId == CANVAS_SOURCE_ID -> n.courseId
+                else -> n.title.normalized()
+            }
+            val day = Instant.ofEpochMilli(n.postedAtEpochMs).atZone(campusZone).toLocalDate()
+            when {
+                text.length >= 12 -> "$day/$text"
+                text.length >= 6 -> "$day/$context/$text"
+                else -> "$day/${n.title.normalized()}/$text/${n.courseName}"
+            }
+        }
     for (a in assignments) {
         val at = a.dueAtEpochMs?.let { Instant.ofEpochMilli(it).atZone(campusZone) }
         val task = Todo(CanvasHtml.sha256("assignment:${a.accountKey}:${a.remoteId}"), a.title, HOMEWORK,
@@ -148,10 +175,12 @@ internal fun inbox(notices: List<NoticeEntity>, assignments: List<AssignmentEnti
     }
     for (group in candidates.values) {
         val first = group.first()
-        val hit = group.asSequence().mapNotNull { it.classify(courses) }.maxByOrNull {
+        val hit = group.asSequence().mapNotNull { recognized[it] }.maxByOrNull {
             (if (it.kind != null) 4 else 0) + (if (it.course.isNotEmpty()) 2 else 0) + (if (it.day != null) 1 else 0)
         }
-        val edit = group.firstNotNullOfOrNull { overrides[it.taskId()] }
+        val edit = group.firstNotNullOfOrNull { notice ->
+            overrides[notice.taskId()] ?: series[notice.identity]?.rows?.firstNotNullOfOrNull { overrides[it.taskId()] }
+        }
         if (edit?.dismissed == true || hit?.kind == null && edit?.edited != true) {
             messages += group
             continue
@@ -176,13 +205,15 @@ internal fun inbox(notices: List<NoticeEntity>, assignments: List<AssignmentEnti
         val override = overrides[t.id] ?: row.assignment?.let { assignment ->
             val priorId = "calendar:" + assignment.remoteId.substringAfter(':')
             overrides[CanvasHtml.sha256("assignment:${assignment.accountKey}:$priorId")]
-        } ?: row.notices.firstNotNullOfOrNull { overrides[it.taskId()] }
+        } ?: row.notices.firstNotNullOfOrNull { notice ->
+            overrides[notice.taskId()] ?: series[notice.identity]?.rows?.firstNotNullOfOrNull { overrides[it.taskId()] }
+        }
         if (override == null) row else row.copy(task = t.applyLocal(override,
             if (row.assignment?.canMarkComplete() == true) t.done else override.done || t.done))
     } + edits.filter { it.local }.map { TaskRow(it) }
     return Inbox(merged.sortedWith(compareBy<TaskRow> { it.task.epoch ?: Long.MAX_VALUE }
         .thenByDescending { it.stamp }.thenBy { it.task.title }),
-        messages.sortedByDescending { it.last().postedAtEpochMs })
+        messages.sortedByDescending { it.last().postedAtEpochMs }, series)
 }
 
 // Background alarms and the UI use the same projection, including local corrections.
