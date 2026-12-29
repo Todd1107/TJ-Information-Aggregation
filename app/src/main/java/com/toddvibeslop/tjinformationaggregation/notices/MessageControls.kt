@@ -70,7 +70,8 @@ internal fun MessageControls(manager: MessageSelection, current: List<NoticeEnti
             val pin = if (chosen.all { actions.flag(it)?.pinnedAt != null }) "取消置顶" else "置顶"
             val save = if (chosen.all { actions.flag(it)?.savedAt != null }) "取消收藏" else "收藏"
             HyperChip("全选") { manager.selected = current.map { it.identity }.toSet() }
-            for (action in listOf("未读", "已读", pin, save)) {
+            val canPin = chosen.all { it.sourceId != ONE_SOURCE_ID || it.recent(System.currentTimeMillis()) }
+            for (action in listOfNotNull("未读", "已读", pin.takeIf { canPin || it == "取消置顶" }, save)) {
                 HyperChip(action) {
                     actions.onChange(chosen, action)
                     manager.selected = emptySet()

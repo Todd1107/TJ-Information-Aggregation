@@ -137,8 +137,7 @@ internal suspend fun readOneAnnouncements(web: WebView, target: NoticeEntity?, s
                 """, null)
                 return "已打开原文"
             }
-            val pinned = title in pins
-            if (date < cutoff && !pinned) continue
+            val pinned = title in pins && date >= cutoff
             val time = date.atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli()
             items += NoticeEntity(ONE_SOURCE_ID, account, id, if (pinned) "pinned" else "list",
                 "1 系统", title, "", "", null, ONE_LIST, time, time, now, now, id, false, null)
@@ -161,7 +160,7 @@ internal suspend fun readOneAnnouncements(web: WebView, target: NoticeEntity?, s
         val old = dao.listNotices(ONE_SOURCE_ID, account).associateBy { it.remoteId }
         val merged = items.distinctBy { it.remoteId }.map { item ->
             val prior = old[item.remoteId] ?: return@map item
-            item.copy(courseId = if (!gotHome || pins.isEmpty()) prior.courseId else item.courseId,
+            item.copy(courseId = if (!gotHome && item.recent(now)) prior.courseId else item.courseId,
                 firstSeenAtEpochMs = prior.firstSeenAtEpochMs, isRead = prior.isRead,
                 readAtEpochMs = prior.readAtEpochMs)
         }
@@ -172,6 +171,7 @@ internal suspend fun readOneAnnouncements(web: WebView, target: NoticeEntity?, s
     }
     if (oldAccount != null && oldAccount != account) Reminders.clear(context, oldAccount)
     prefs.edit().putString("account", account).putLong("last", now).apply()
+    com.toddvibeslop.tjinformationaggregation.AgendaReceiver.enqueue(context)
     Reminders.refresh(context, account, previousState == null || previousState.lastSuccessAtEpochMs == null)
     return if (finished) "已更新 ${items.size} 条" else "仅完成前 5 页"
 }

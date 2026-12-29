@@ -1,0 +1,154 @@
+package com.toddvibeslop.tjinformationaggregation.notices
+
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.toddvibeslop.tjinformationaggregation.*
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Text
+import java.time.LocalDate
+
+internal class Tasks(val inbox: Inbox, val edit: (Todo) -> Unit, val toggle: (TaskRow) -> Unit)
+internal val LocalTasks = staticCompositionLocalOf<Tasks> { error("Missing tasks") }
+internal val todoSaver = Saver<Todo?, String>(save = { it?.let { t -> Json.encodeToString(t) } },
+    restore = { Json.decodeFromString<Todo>(it) })
+
+@Composable
+internal fun TodoCard(row: TaskRow, now: Long, open: () -> Unit) {
+    val t = row.task
+    val actions = LocalTasks.current
+    val dark = isSystemInDarkTheme()
+    val muted = scheme.onSurfaceVariantSummary
+    val accent = when {
+        t.done -> muted
+        t.kind == TALK -> if (dark) Color(0xFFCAB1FF) else Color(0xFF7350B4)
+        t.kind == MEETING -> if (dark) Color(0xFF75DCCA) else Color(0xFF137969)
+        else -> scheme.primary
+    }
+    val urgent = !t.done && (t.epoch ?: Long.MAX_VALUE) - now < 86400000L
+    val whenColor = if (urgent) (if (dark) Color(0xFFFFA67C) else Color(0xFFB34219)) else accent
+    val status = row.assignment?.let { assignmentSubmissionLabel(it, now) }
+    val info = listOfNotNull(t.kind, row.sources, row.course.takeIf { it.isNotBlank() }, status).joinToString(" · ")
+    Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(21.dp))
+        .press(click = open).padding(start = 16.dp, top = 14.dp, bottom = 14.dp, end = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(info, style = fonts.footnote1, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(t.title, color = if (t.done) muted else scheme.onSurface, style = fonts.body1,
+                    fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
+            val locked = row.assignment?.completedByCanvas(now) == true
+            Box(Modifier.size(48.dp).semantics {
+                role = Role.Checkbox
+                contentDescription = if (locked) "Canvas 已完成" else if (t.done) "撤销完成" else "标记完成"
+                stateDescription = if (t.done) "已完成" else "未完成"
+            }.press(enabled = !locked) { actions.toggle(row) }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(23.dp).then(if (t.done) Modifier.background(scheme.primary, CircleShape)
+                    else Modifier.border(1.5.dp, muted.copy(.65f), CircleShape)), contentAlignment = Alignment.Center) {
+                    if (t.done) Icon(Icons.Filled.Check, null, Modifier.size(16.dp), tint = scheme.surface)
+                }
+            }
+        }
+        val due = t.epoch
+        val date = if (due == null) (if (t.event) "待补时间" else "未设截止") else buildString {
+            append(if (t.time == null) formatNoticeTime(due).substringBefore(" ") else formatNoticeTime(due))
+            if (t.event && t.end != null) append(" – " + t.end)
+            if (!t.event) append(" 截止")
+            if (!t.done && !t.event && t.time != null) append(" · " + assignmentDeadlineLabel(due, now))
+            if (t.event && t.time == null) append(" · 待补时间")
+        }
+        Row(Modifier.padding(top = 10.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(date, Modifier.background(whenColor.copy(.1f), RoundedCornerShape(8.dp)).padding(7.dp, 4.dp),
+                style = fonts.footnote1, color = whenColor)
+            if (t.place.isNotEmpty()) Text(t.place, style = fonts.footnote1, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+internal fun EditTodo(initial: Todo, close: () -> Unit, save: (Todo?) -> Unit) {
+    val plan = LocalPlan.current ?: return
+    val board = LocalTasks.current.inbox
+    val row = board.tasks.find { it.task.id == initial.id }
+    val existing = row != null
+    var draft by rememberSaveable(initial.id, stateSaver = todoSaver) { mutableStateOf<Todo?>(initial) }
+    val item = draft ?: return
+    val nextHour = remember { java.time.ZonedDateTime.now(campusZone).plusHours(1).withMinute(0) }
+    val day = item.day?.let { LocalDate.parse(it) } ?: nextHour.toLocalDate()
+    val suggested = if (day == nextHour.toLocalDate()) nextHour.hour * 60 else 540
+    var picker by rememberSaveable { mutableStateOf<PlanField?>(null) }
+    picker?.let { field ->
+        if (field == PlanField.Target) CalendarSheet("选择日期", day, LocalDate.of(2000,1,1), LocalDate.of(2100,12,31)) {
+            if (it != null) draft = item.copy(day = it.toString())
+            picker = null
+        } else PlanPicker(field, personal(day).copy(startTime = item.time ?: minuteClock(suggested),
+            endTime = item.end ?: item.schedule()?.endTime ?: minuteClock((suggested+60).coerceAtMost(1439))), plan) { value ->
+            if (value != null) draft = if (field == PlanField.Start) item.copy(day = day.toString(), time = value.startTime)
+                else item.copy(end = value.endTime)
+            picker = null
+        }
+    }
+    val invalid = item.event && item.time != null && (item.time >= (item.end ?: "24:00") || item.time == "23:59")
+    SecondaryScreen(if (existing) "编辑待办" else "添加待办", close, 16.dp) {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (kind in listOf(HOMEWORK, MEETING, TALK, OTHER)) {
+                HyperChip(kind, action = if (item.kind == kind) ChipAction.Primary else ChipAction.Neutral) {
+                    draft = item.copy(kind = kind)
+                }
+            }
+        }
+        SettingsSection("内容") {
+            InputRow("标题", item.title, "填写待办名称") { draft = item.copy(title = it) }
+            InputRow("地点", item.place, "选填") { draft = item.copy(place = it) }
+            InputRow("备注", item.note, "选填") { draft = item.copy(note = it) }
+        }
+        SettingsSection(if (item.event) "日程" else "截止时间") {
+            ActionCard("日期", item.day ?: "未设置") { picker = PlanField.Target }
+            ActionCard(if (item.event) "开始时间" else "时间", item.time ?: "未设置") { picker = PlanField.Start }
+            if (item.event && item.time != null) ActionCard("结束时间", item.end ?: "默认 1 小时") { picker = PlanField.End }
+            if (item.day != null && item.time != null) ActionCard("仅保留日期", "不设置具体时间") {
+                draft = item.copy(time = null, end = null)
+            }
+            if (item.day != null || item.time != null) ActionCard("清除日期和时间", "保留为待定事项") {
+                draft = item.copy(day = null, time = null, end = null)
+            }
+        }
+        val hint = when {
+            invalid -> "请选择同一天内晚于开始的结束时间"
+            item.event && (item.day == null || item.time == null) -> "补齐日期和开始时间后同步至日程"
+            item.event && plan.week(day) !in 1..plan.totalWeeks -> "日期不在当前学期内，仅保留在待办中"
+            item.event -> "未完成时同步至日程，提醒跟随「上课提醒」设置"
+            row?.assignment != null -> "本机修改不会提交作业或更改 Canvas 原始信息"
+            else -> "可暂不设置时间，稍后补充"
+        }
+        Text(hint, color = scheme.onSurfaceVariantSummary, style = fonts.body2)
+        HyperChip("保存", Modifier.fillMaxWidth(), ChipAction.Primary, enabled = item.title.isNotBlank() && !invalid) {
+            save(item.copy(title = item.title.trim(), edited = true, dismissed = false,
+                end = item.end.takeIf { item.event }, done = row?.task?.done ?: item.done))
+        }
+        if (existing && row?.assignment == null) {
+            var confirm by remember { mutableStateOf(false) }
+            HyperChip(if (confirm) "确认移除" else if (item.local) "删除待办" else "移出待办，保留原通知",
+                Modifier.fillMaxWidth(), ChipAction.Destructive) {
+                if (confirm) save(if (item.local) null else item.copy(dismissed = true))
+                else confirm = true
+            }
+        }
+    }
+}

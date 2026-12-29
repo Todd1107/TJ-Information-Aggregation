@@ -8,8 +8,7 @@ import android.content.res.Configuration
 import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
-import com.toddvibeslop.tjinformationaggregation.notices.assignmentCompleted
-import com.toddvibeslop.tjinformationaggregation.notices.data.*
+import com.toddvibeslop.tjinformationaggregation.notices.*
 import kotlinx.coroutines.*
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -67,18 +66,16 @@ internal fun widgetAccent(seed: String, dark: Boolean): Int {
 }
 
 internal suspend fun renderWidgets(context: Context, widgets: Map<Int, Int>, items: List<AgendaItem>, now: Long, today: LocalDate,
-                                   preview: ((Int, RemoteViews) -> Unit)? = null) {
+                                   board: Inbox? = null, preview: ((Int, RemoteViews) -> Unit)? = null) {
     val manager = AppWidgetManager.getInstance(context)
     val app = context.packageName
     val next = items.firstOrNull { it.start > now }
     val daily = widgetCourses(items, today, now)
     val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     val tasks = if (R.layout.widget_overview !in widgets.values) emptyList() else runCatching {
-        CanvasCredentialStore(context).load()?.accountKey?.let { account ->
-            NoticesDatabase.get(context).noticeDao().listAssignments(CANVAS_SOURCE_ID, account)
-                .filter { !assignmentCompleted(it, now) && (it.dueAtEpochMs ?: Long.MAX_VALUE) > now }
-                .sortedBy { it.dueAtEpochMs ?: Long.MAX_VALUE }
-        }.orEmpty()
+        (board ?: readInbox(context)).tasks.filter {
+            it.task.kind == HOMEWORK && !it.task.done && (it.task.epoch ?: Long.MAX_VALUE) > now
+        }
     }.getOrDefault(emptyList())
     val openTasks = PendingIntent.getActivity(context, 52,
         Intent(context, MainActivity::class.java).setAction("juji.tasks").putExtra("channel", "deadline")
@@ -159,15 +156,15 @@ internal suspend fun renderWidgets(context: Context, widgets: Map<Int, Int>, ite
             view.setOnClickPendingIntent(R.id.widget_tasks, openTasks)
             if (tasks.isEmpty()) line("", "", "暂无待交作业", "", blue, task = true)
             tasks.take(count).forEach { task ->
-                val due = task.dueAtEpochMs
+                val due = task.task.epoch
                 val date = due?.let { Instant.ofEpochMilli(it).atZone(campusZone) }
-                val precise = task.submissionTypes != "date_only"
+                val precise = task.task.time != null
                 val clock = if (precise) date?.format(DateTimeFormatter.ofPattern("HH:mm")).orEmpty() else ""
                 val urgent = precise && due != null && due - now <= 86400000L
-                val accent = if (urgent) 0xFFF26852.toInt() else widgetAccent(task.courseId, dark)
-                val detail = if (urgent) "即将截止 · ${task.courseName}" else task.courseName
+                val accent = if (urgent) 0xFFF26852.toInt() else widgetAccent(task.task.id, dark)
+                val detail = (if (urgent) "即将截止 · " else "") + task.course.ifBlank { task.sources }
                 line(date?.format(DateTimeFormatter.ofPattern("M/d")) ?: "待定", clock,
-                    task.title, detail, accent, task = true)
+                    task.task.title, detail, accent, task = true)
             }
         }
         if (preview != null) preview(layout, view) else manager.updateAppWidget(id, view)

@@ -74,7 +74,7 @@ internal fun RuleSettings() {
 
 internal data class SearchHit(
     val source: String, val course: String, val title: String, val text: String, val date: Long?,
-    val notice: NoticeEntity? = null, val task: AssignmentEntity? = null,
+    val notice: NoticeEntity? = null, val task: AssignmentEntity? = null, val todo: Todo? = null,
 ) {
     fun matches(query: String, platform: String?, subject: String?, start: LocalDate?, end: LocalDate?): Boolean {
         if (platform != null && source != platform || subject != null && course != subject) return false
@@ -118,10 +118,14 @@ internal fun SearchPage(notices: List<NoticeEntity>, assignments: List<Assignmen
     var picking by remember { mutableStateOf<Boolean?>(null) }
     val focus = LocalFocusManager.current
     val input = remember { FocusRequester() }
-    val index = remember(notices, assignments) {
+    val tasks = LocalTasks.current
+    val index = remember(notices, assignments, tasks.inbox) {
         (notices.map { SearchHit(it.platform(), it.courseName, it.title,
             listOfNotNull(it.author, it.summary, it.body).joinToString(" "), it.postedAtEpochMs, notice = it) } +
-            assignments.map { SearchHit("Canvas", it.courseName, it.title, it.description, it.dueAtEpochMs, task = it) })
+            assignments.map { SearchHit("Canvas", it.courseName, it.title, it.description, it.dueAtEpochMs, task = it) } +
+            tasks.inbox.tasks.map { it.task }.filter { it.local || it.edited }.map {
+                SearchHit("本机待办", it.kind, it.title, it.note + " " + it.place, it.epoch, todo = it)
+            })
             .sortedByDescending { it.date }
     }
     val subjects = remember(index, source) { index.filter { it.source == "Canvas" && (source == null || source == it.source) }
@@ -145,7 +149,7 @@ internal fun SearchPage(notices: List<NoticeEntity>, assignments: List<Assignmen
             picking = null
         }
     }
-    SecondaryScreen("搜索通知", close, compactTitle = true) {
+    SecondaryScreen("搜索待办和通知", close, compactTitle = true) {
         Row(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(22.dp)).padding(16.dp)) {
             BasicTextField(query, { query = it.take(120) }, Modifier.weight(1f).focusRequester(input),
                 textStyle = fonts.body1.copy(color = scheme.onSurface), cursorBrush = SolidColor(scheme.primary),
@@ -158,7 +162,7 @@ internal fun SearchPage(notices: List<NoticeEntity>, assignments: List<Assignmen
             if (query.isNotEmpty()) Text("清除", Modifier.press { query = "" }, color = scheme.primary)
         }
         LaunchedEffect(Unit) { input.requestFocus() }
-        FilterRow(listOf("Canvas", "学习通", "知到", "教务公告"), source, "全部来源") {
+        FilterRow(listOf("Canvas") + PushSource.entries.map { it.label } + "教务公告" + "本机待办", source, "全部来源") {
             source = it; course = null; focus.clearFocus()
         }
         if (subjects.isNotEmpty()) FilterRow(subjects, course, "全部课程") { course = it; focus.clearFocus() }
@@ -182,6 +186,7 @@ internal fun SearchPage(notices: List<NoticeEntity>, assignments: List<Assignmen
                 focus.clearFocus()
                 hit.notice?.let(openNotice)
                 hit.task?.let(openTask)
+                hit.todo?.let(tasks.edit)
             }.background(scheme.surfaceContainer, RoundedCornerShape(20.dp)).padding(16.dp)) {
                 Text(meta, style = fonts.footnote1, color = scheme.onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(hit.title, Modifier.padding(top = 5.dp), color = scheme.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis)

@@ -30,6 +30,28 @@ class DeviceNoticeTest {
         }
     }
 
+    @Test fun chatMessagesAreFilteredIndividuallyAndCanBeRescanned() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val sender = android.app.Person.Builder().setName("助教").build()
+        val notification = Notification.Builder(context, "test").setStyle(
+            Notification.MessagingStyle(android.app.Person.Builder().setName("我").build())
+                .setConversationTitle("材料科学")
+                .addMessage("明天去吃什么", 100L, sender)
+                .addMessage("明天班会，时间：14:00-15:00", 200L, sender)
+                .addMessage("请提交作业", 300L, sender)
+        ).build()
+        for (source in listOf(PushSource.WeChat, PushSource.QQ)) {
+            fun scan(at: Long) = chatParts(notification, requireNotNull(deviceNotice(source, notification, at)))
+                .filter { recognize(it.body, java.time.LocalDate.now(), it.title, it.author.orEmpty(), chat = true) != null }
+            val entries = scan(400L)
+            assertEquals(2, entries.size)
+            assertEquals("材料科学", entries.first().title)
+            assertEquals("助教", entries.first().author)
+            assertEquals(2, entries.map { it.remoteId }.distinct().size)
+            assertEquals(entries.map { it.remoteId }, scan(600L).map { it.remoteId })
+        }
+    }
+
     @Test fun plainTextSurvivesEmptyExpandedText() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val data = Notification.Builder(context, "test").setContentTitle("课程通知")

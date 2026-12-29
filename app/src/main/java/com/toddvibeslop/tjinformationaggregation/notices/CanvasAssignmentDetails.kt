@@ -36,7 +36,12 @@ internal suspend fun assignmentDetails(
 ): AssignmentDetails {
     if (userId == null) return AssignmentDetails(warning = "请重新检查订阅以绑定 Canvas 账号")
     val api = session() ?: return AssignmentDetails(warning = "请登录 Canvas 网页后刷新作业详情")
-    val verified = api.fetchIdentity("")
+    val first = api.fetchIdentity("")
+    val verified = if (first is CanvasApiResult.Failure &&
+        first.category in setOf(CanvasErrorCategory.NETWORK, CanvasErrorCategory.SERVER)) {
+        kotlinx.coroutines.delay(900)
+        api.fetchIdentity("")
+    } else first
     if (verified is CanvasApiResult.Failure) return AssignmentDetails(warning = when (verified.category) {
         CanvasErrorCategory.AUTH, CanvasErrorCategory.FORBIDDEN -> "请重新登录 Canvas 网页后刷新作业详情"
         else -> "无法核对 Canvas 账号，请稍后刷新"

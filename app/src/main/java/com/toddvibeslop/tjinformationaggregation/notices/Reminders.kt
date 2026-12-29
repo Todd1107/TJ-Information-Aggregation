@@ -114,30 +114,36 @@ internal object Reminders {
                             }
                         }
                         if (morning == now || !enabled || baseline || !prefs.getBoolean(source, true)) changes.putLong(prefix + "seen", newest)
-                        if (source != CANVAS_SOURCE_ID || !enabled) continue
-                        val leads = listOf(24, 2, 1).filter { prefs.getBoolean("lead$it", it != 1) }
-                        for (item in dao.listAssignments(source, account)) {
-                            val plan = deadlinePlan(item, now, leads, quiet) ?: continue
-                            val due = requireNotNull(item.dueAtEpochMs)
-                            val task = plan.tag
-                            active.add(task)
-                            val passed = plan.passed
-                            val lastSent = prefs.getLong(task, 0L)
-                            val skip = suppressPast || (baseline && account == key)
-                            if (passed == null) cancel.add(task)
-                            if (passed != null && passed > lastSent) {
-                                if (!skip && morning > now && morning < due) {
-                                    next = minOf(next, morning)
-                                } else {
-                                    if (!skip && morning == now) {
-                                        send(context, task, "deadline", "即将截止，请确认提交", item.title,
-                                            account, item.remoteId, false)
-                                    }
-                                    changes.putLong(task, passed)
+                    }
+                }
+                if (enabled) {
+                    val leads = listOf(24, 2, 1).filter { prefs.getBoolean("lead$it", it != 1) }
+                    for (row in readInbox(context).tasks) {
+                        val item = row.task
+                        val due = item.epoch ?: continue
+                        if (item.event || item.time == null || item.done || due <= now || leads.isEmpty()) continue
+                        val account = row.assignment?.accountKey ?: DEVICE_ACCOUNT
+                        val task = row.assignment?.let {
+                            "$account/${it.sourceId}/due/${CanvasHtml.sha256(it.remoteId)}/$due"
+                        } ?: "local/due/${item.id}/$due"
+                        val times = reminderTimes(due, leads, quiet)
+                        val passed = times.lastOrNull { it <= now }
+                        active.add(task)
+                        val lastSent = prefs.getLong(task, 0L)
+                        val skip = suppressPast || (baseline && account == key)
+                        if (passed == null) cancel.add(task)
+                        if (passed != null && passed > lastSent) {
+                            if (!skip && morning > now && morning < due) {
+                                next = minOf(next, morning)
+                            } else {
+                                if (!skip && morning == now) {
+                                    send(context, task, "deadline", "待办即将截止", item.title,
+                                        account, row.assignment?.remoteId, false)
                                 }
+                                changes.putLong(task, passed)
                             }
-                            next = minOf(next, plan.next)
                         }
+                        next = minOf(next, times.firstOrNull { it > now } ?: due)
                     }
                 }
                 prefs.all.keys.filter { "/due/" in it && (it !in active || it in cancel) }.forEach { changes.remove(it) }

@@ -23,9 +23,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
-internal enum class PushSource(val packageName: String, val label: String) {
+internal enum class PushSource(val packageName: String, val label: String, val chat: Boolean = false) {
     Learning("com.chaoxing.mobile", "学习通"),
     Zhidao("com.able.wisdomtree", "知到"),
+    WeChat("com.tencent.mm", "微信", true),
+    QQ("com.tencent.mobileqq", "QQ", true),
 }
 
 internal const val DEVICE_SOURCE = "device"
@@ -113,7 +115,7 @@ class CourseNotificationListener : NotificationListenerService() {
             checks[platform] = when {
                 entries.isEmpty() -> "监听已连接 · 通知栏暂无消息"
                 count == 0 -> "监听已连接 · 暂无可读正文"
-                else -> "监听已连接 · 识别到 ${count} 条"
+                else -> "监听已连接 · 扫描到 ${count} 条"
             }
         }
         return true
@@ -146,6 +148,32 @@ class CourseNotificationListener : NotificationListenerService() {
 
     private fun capture(source: PushSource, sbn: StatusBarNotification): Boolean {
         val base = runCatching { deviceNotice(source, sbn.notification, sbn.postTime) }.getOrNull() ?: return false
+        if (source.chat) {
+            val parts = runCatching { chatParts(sbn.notification, base) }.getOrNull() ?: return false
+            if (parts.isEmpty()) return false
+            scope.launch {
+                try {
+                    val courses = com.toddvibeslop.tjinformationaggregation.school.data.RoomSchoolRepository(applicationContext)
+                        .currentTimetable()?.courses.orEmpty().map { it.name }
+                    val db = NoticesDatabase.get(applicationContext)
+                    var changed = false
+                    for (part in parts) {
+                        val day = java.time.Instant.ofEpochMilli(part.postedAtEpochMs)
+                            .atZone(com.toddvibeslop.tjinformationaggregation.campusZone).toLocalDate()
+                        if (recognize(part.body, day, part.title, part.author.orEmpty(), courses, chat = true) == null) continue
+                        if (!hasNotificationAccess(applicationContext) || !pushSettings(applicationContext)
+                                .getBoolean(source.packageName, false)) break
+                        if (saveDeviceNotice(db, part)) changed = true
+                    }
+                    if (changed) onNewMessages()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    kotlinx.coroutines.withContext(Dispatchers.Main) { checks[source] = "保存失败 · 点刷新重试" }
+                }
+            }
+            return true
+        }
         val id = activeKeys.getOrPut(sbn.key) { CanvasHtml.sha256(sbn.key + ":" + sbn.postTime) }
         val item = base.copy(remoteId = id)
         val action = sbn.notification.contentIntent
@@ -153,7 +181,7 @@ class CourseNotificationListener : NotificationListenerService() {
         scope.launch {
             if (hasNotificationAccess(applicationContext) && pushSettings(applicationContext).getBoolean(source.packageName, false)) {
                 try {
-                    saveDeviceNotice(NoticesDatabase.get(applicationContext), item)
+                    if (saveDeviceNotice(NoticesDatabase.get(applicationContext), item)) onNewMessages()
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -162,6 +190,11 @@ class CourseNotificationListener : NotificationListenerService() {
             }
         }
         return true
+    }
+
+    private suspend fun onNewMessages() {
+        com.toddvibeslop.tjinformationaggregation.AgendaReceiver.enqueue(applicationContext)
+        Reminders.refresh(applicationContext)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
@@ -208,13 +241,46 @@ internal fun deviceNotice(source: PushSource, notification: Notification, time: 
     )
 }
 
-internal suspend fun saveDeviceNotice(database: NoticesDatabase, item: NoticeEntity) {
+// Never persist a whole MessagingStyle conversation or give one sender credit for other messages.
+@Suppress("DEPRECATION")
+internal fun chatParts(notification: Notification, base: NoticeEntity): List<NoticeEntity> {
+    val extras = notification.extras
+    val group = (extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
+        ?.takeIf { it.isNotBlank() } ?: base.title).replace(Regex("""\s*[(（]\d+条.*?[)）]$"""), "").trim().take(160)
+    val chat = extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.let {
+        Notification.MessagingStyle.Message.getMessagesFromBundleArray(it)
+    }.orEmpty()
+    val prefix = Regex("""^(?:\[\d+条]\s*)?([^：:\n]{1,24})[：:]\s*""")
+    fun part(line: String, author: String?, timestamp: Long): NoticeEntity? {
+        val value = line.trim().take(5000)
+        val match = if (author == null) prefix.find(value)?.takeUnless {
+            it.groupValues[1].contains(Regex("时间|截止|地点|通知|作业|会议|讲座|安排|\\d$"))
+        } else null
+        val body = if (match != null) value.drop(match.value.length) else value
+        if (body.isBlank()) return null
+        val sender = author ?: match?.groupValues?.get(1)
+        val time = timestamp.takeIf { it > 0 } ?: base.postedAtEpochMs
+        val stamp = if (chat.isEmpty()) java.time.Instant.ofEpochMilli(time)
+            .atZone(com.toddvibeslop.tjinformationaggregation.campusZone).toLocalDate().toString() else time.toString()
+        val hash = CanvasHtml.sha256("${base.courseId}\n$group\n$sender\n$body\n$stamp")
+        return base.copy(remoteId = hash, contentHash = hash, title = group, author = sender?.take(100),
+            body = body, summary = CanvasHtml.summary(body), postedAtEpochMs = time, createdAtEpochMs = time)
+    }
+    if (chat.isNotEmpty()) return chat.mapNotNull { message ->
+        part(message.text?.toString().orEmpty(), message.senderPerson?.name?.toString(), message.timestamp)
+    }
+    val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+    return if (lines.isNullOrEmpty()) listOfNotNull(part(base.body, null, base.postedAtEpochMs))
+        else lines.mapNotNull { part(it.toString(), null, base.postedAtEpochMs) }
+}
+
+internal suspend fun saveDeviceNotice(database: NoticesDatabase, item: NoticeEntity): Boolean =
     database.withTransaction {
         val dao = database.noticeDao()
         val legacy = dao.findNotice(DEVICE_SOURCE, DEVICE_ACCOUNT, item.contentHash)
-        if (legacy?.postedAtEpochMs == item.postedAtEpochMs) return@withTransaction
+        if (legacy?.postedAtEpochMs == item.postedAtEpochMs) return@withTransaction false
         val prior = dao.findNotice(DEVICE_SOURCE, DEVICE_ACCOUNT, item.remoteId)
-        if (prior?.contentHash == item.contentHash) return@withTransaction
+        if (prior?.contentHash == item.contentHash) return@withTransaction false
         val updated = if (prior == null) item else item.copy(
             firstSeenAtEpochMs = prior.firstSeenAtEpochMs,
             createdAtEpochMs = prior.createdAtEpochMs,
@@ -222,8 +288,8 @@ internal suspend fun saveDeviceNotice(database: NoticesDatabase, item: NoticeEnt
             readAtEpochMs = prior.readAtEpochMs,
         )
         dao.upsertNotices(listOf(updated))
+        true
     }
-}
 
 internal var connected by mutableStateOf(false)
 private val activeActions = java.util.concurrent.ConcurrentHashMap<String, android.app.PendingIntent>()

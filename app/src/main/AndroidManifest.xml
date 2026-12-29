@@ -11,6 +11,8 @@
     <queries>
         <package android:name="com.chaoxing.mobile" />
         <package android:name="com.able.wisdomtree" />
+        <package android:name="com.tencent.mm" />
+        <package android:name="com.tencent.mobileqq" />
     </queries>
 
     <application

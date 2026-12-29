@@ -58,11 +58,17 @@ internal fun PlanSettings() {
 }
 
 @Composable
-private fun InputRow(label: String, value: String, update: (String) -> Unit) {
+internal fun InputRow(label: String, value: String, hint: String = "", update: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(16.dp)) {
         Text(label, Modifier.width(66.dp), color = scheme.onSurfaceVariantSummary)
         BasicTextField(value, { update(it.take(64)) }, Modifier.weight(1f),
-            textStyle = fonts.body1.copy(color = scheme.onSurface), cursorBrush = SolidColor(scheme.primary), singleLine = true)
+            textStyle = fonts.body1.copy(color = scheme.onSurface), cursorBrush = SolidColor(scheme.primary), singleLine = true,
+            decorationBox = { input ->
+                Box {
+                    if (value.isEmpty()) Text(hint, style = fonts.body1, color = scheme.onSurfaceVariantSummary.copy(.65f))
+                    input()
+                }
+            })
     }
 }
 

@@ -138,7 +138,7 @@ class MainActivity : ComponentActivity() {
 
 internal enum class Section(val title: String, val icon: () -> ImageVector, val headline: String, val hint: String = "") {
     Schedule("日程", { Icons.Filled.CalendarMonth }, "还没有日程", "点右上角「更多」导入课程"),
-    Notices("通知", { Icons.Filled.Notifications }, "暂无通知", "连接 Canvas 后可手动同步课程公告"),
+    Notices("待办&通知", { Icons.Filled.Notifications }, "暂无通知", "连接 Canvas 后可手动同步课程公告"),
     More("其他", { Icons.Filled.GridView }, "暂无其他功能"),
     Profile("我的", { Icons.Filled.Person }, "学校网页导入"),
 }
@@ -205,6 +205,8 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         val owner = term.accountKey
         val store = remember(term) { planStore(context, owner, term.id) }
         var changes by remember(store) { mutableStateOf(store.changes()) }
+        var edits by remember(store) { mutableStateOf(store.todoEdits()) }
+        var todo by rememberSaveable(term.id, owner, stateSaver = todoSaver) { mutableStateOf<Todo?>(null) }
         var editing by rememberSaveable(term.id, owner, stateSaver = editSaver) { mutableStateOf<Change?>(null) }
         var searchOpen by rememberSaveable { mutableStateOf(false) }
         var termsOpen by rememberSaveable { mutableStateOf(false) }
@@ -241,11 +243,24 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         var site by remember { mutableStateOf<CampusLink?>(null) }
         var original by remember { mutableStateOf<NoticeEntity?>(null) }
         var selectedNoticeId by rememberSaveable { mutableStateOf<Triple<String, String, String>?>(null) }
-        val allNotices = noticesState.notices + deviceNotices + schoolNotices.orEmpty()
+        val allNotices = remember(noticesState.notices, deviceNotices, schoolNotices) {
+            noticesState.notices + deviceNotices + schoolNotices.orEmpty()
+        }
         val selectedNotice = allNotices.firstOrNull { it.identity == selectedNoticeId }
+        val courses = remember(timetable) { timetable?.courses.orEmpty().map { it.name } }
+        val board = key(store, account, noticesState.syncState?.accountKey) {
+            val result by produceState(Inbox(), allNotices, noticesState.assignments, courses, edits, today) {
+                value = withContext(Dispatchers.Default) { inbox(allNotices, noticesState.assignments, courses, edits) }
+            }
+            result
+        }
+        val grouped = remember(board.messages) {
+            board.messages.flatMap { group -> group.map { it.identity to group } }.toMap()
+        }
         fun markRead(item: NoticeEntity, read: Boolean) {
             scope.launch {
-                localDao?.setRead(item.sourceId, item.accountKey, item.remoteId, read,
+                for (entry in grouped[item.identity] ?: listOf(item))
+                    localDao?.setRead(entry.sourceId, entry.accountKey, entry.remoteId, read,
                     if (read) System.currentTimeMillis() else null)
                 if (item.sourceId != DEVICE_SOURCE) Reminders.refresh(context)
             }
@@ -289,8 +304,26 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         }
         val loadedPlan = (schedule as? ScheduleStartup.Ready)?.display
         val basePlan = remember(loadedPlan, today, term) { loadedPlan ?: calendarScheduleDisplay(today, active = term) }
-        val plan = remember(basePlan, changes) { basePlan.adjusted(changes) }
-        val display = plan.takeIf { loadedPlan != null || changes.isNotEmpty() }
+        LaunchedEffect(schedule is ScheduleStartup.Ready) {
+            if (schedule is ScheduleStartup.Ready) noticesRequested = true
+        }
+        fun writeTask(id: String, item: Todo?) {
+            edits = edits.filterNot { it.id == id } + listOfNotNull(item)
+            store.saveTodos(edits)
+            AgendaReceiver.enqueue(context)
+            scope.launch { Reminders.refresh(context) }
+        }
+        val taskActions = Tasks(board, { todo = it }) { row ->
+            val task = row.task
+            val assignment = row.assignment
+            if (assignment != null && assignment.canMarkComplete()) {
+                noticesViewModel?.setAssignmentCompletion(assignment, !task.done)
+            } else if (assignment?.completedByCanvas(System.currentTimeMillis()) != true) {
+                writeTask(task.id, task.copy(done = !task.done))
+            }
+        }
+        val plan = remember(basePlan, changes, board.appointments) { basePlan.adjusted(changes + board.appointments) }
+        val display = plan.takeIf { loadedPlan != null || plan.changes.isNotEmpty() }
         LaunchedEffect(snapshots, changes, term, noticesState.assignments) {
             if (snapshots != null) AgendaReceiver.refresh(context)
         }
@@ -299,6 +332,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         var webTask by remember { mutableStateOf<WebPurpose?>(null) }
         LaunchedEffect(destination) {
             if (destination?.action in listOf("juji.schedule", "juji.tasks")) {
+                todo = null
                 searchOpen = false
                 termsOpen = false
                 permissionOpen = false
@@ -313,7 +347,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         }
         val split = windowLayout.rail
         val captureBackdrop = !((!split && (manageOpen || schoolOpen || selectedNoticeId != null || selectedAssignmentId != null)) ||
-            editing != null || searchOpen || termsOpen || permissionOpen || widgetOpen || updateOpen || canvasSettingsOpen || settingsOpen || site != null || webTask != null ||
+            todo != null || editing != null || searchOpen || termsOpen || permissionOpen || widgetOpen || updateOpen || canvasSettingsOpen || settingsOpen || site != null || webTask != null ||
             importState !is ImportState.Idle)
         val oneStatus = remember { OneStatus().apply { last = oneSettings.getLong("last", 0L); status = oneSettings.getString("health", "").orEmpty() } }
         val actions = NoticeActions(schoolNotices.orEmpty(), flags, channel, words, captureBackdrop, oneStatus,
@@ -323,11 +357,14 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
             site = CampusLink("教务公告", "1 系统", ONE_URL)
         }, onChange = { items, action ->
             scope.launch {
-                updateMessages(context, flags, items, action)
+                updateMessages(context, flags, items.flatMap { grouped[it.identity] ?: listOf(it) }, action)
             }
         })
         CompositionLocalProvider(LocalNoticeActions provides actions, LocalPlan provides plan,
-            LocalOriginal provides basePlan, LocalEdit provides { change -> editing = change }) {
+            LocalTasks provides taskActions, LocalOriginal provides basePlan, LocalEdit provides { change ->
+                if (change.id.startsWith("todo:")) todo = board.tasks.firstOrNull { "todo:" + it.task.id == change.id }?.task
+                else editing = change
+            }) {
         Box(Modifier.fillMaxSize().background(scheme.background)) {
             if (schedule is ScheduleStartup.Ready) OneRefresh(actions, showCard = false)
             val profilePane: @Composable () -> Unit = {
@@ -406,10 +443,8 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                 onUpdate = { updateOpen = true },
                 onOpenSettings = { settingsOpen = true },
                 noticesState = noticesState,
-                deviceNotices = deviceNotices,
                 onOpenSite = { site = it },
                 onSyncNotices = { noticesViewModel?.syncNow() },
-                onMarkAllRead = { noticesViewModel?.markAllRead() },
                 onOpenNotice = { item ->
                     selectedAssignmentId = null
                     selectedNoticeId = item.identity
@@ -466,8 +501,8 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
             SecondaryPage(visible = updateOpen) { UpdatePage { updateOpen = false } }
             SecondaryDestination(editing, "课程调整") { draft ->
                 EditPlan(plan, draft, { editing = null }) { next ->
-                    store.saveChanges(next)
-                    changes = next
+                    changes = next.filterNot { it.id.startsWith("todo:") }
+                    store.saveChanges(changes)
                     editing = null
                 }
             }
@@ -478,6 +513,12 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                 }, openTask = { selectedAssignmentId = it.accountKey to it.remoteId }, close = { searchOpen = false })
             }
             if (!split || searchOpen) noticePane()
+            SecondaryDestination(todo, "待办编辑") { draft ->
+                EditTodo(draft, { todo = null }) { item ->
+                    writeTask(draft.id, item)
+                    todo = null
+                }
+            }
             when (val state = importState) {
                 is ImportState.Preview -> ImportPreviewOverlay(
                     pending = state.pending,
@@ -592,10 +633,8 @@ private fun CampusContent(
     onUpdate: () -> Unit,
     onOpenSettings: () -> Unit,
     noticesState: NoticesUiState,
-    deviceNotices: List<com.toddvibeslop.tjinformationaggregation.notices.data.NoticeEntity>,
     onOpenSite: (CampusLink) -> Unit,
     onSyncNotices: () -> Unit,
-    onMarkAllRead: () -> Unit,
     onOpenNotice: (NoticeEntity) -> Unit,
     onOpenAssignment: (String) -> Unit,
     onOpenCanvasSettings: () -> Unit,
@@ -681,9 +720,7 @@ private fun CampusContent(
                         compact = compact,
                         onFilterChange = clearNotice,
                         state = noticesState,
-                        deviceNotices = deviceNotices,
                         onSync = onSyncNotices,
-                        onMarkAllRead = onMarkAllRead,
                         onOpenNotice = onOpenNotice,
                         onOpenAssignment = onOpenAssignment,
                         onOpenCanvasSettings = onOpenCanvasSettings,

@@ -72,7 +72,7 @@ internal fun openAutoStart(context: Context) {
 private enum class Access(val label: String, val hint: String) {
     Send("发送通知", "显示新公告、作业截止和上课提醒"),
     Shortcut("桌面快捷方式", "在「其他权限」中允许添加桌面小组件"),
-    Listen("通知访问", "读取学习通、知到推送，仅保存你在通知管理中开启的来源"),
+    Listen("通知访问", "按需读取学习通、知到、微信和 QQ 推送，默认关闭"),
     AutoStart("自启动", "若通知访问已授权但监听未连接，请允许聚·济自启动"),
     Alarm("闹钟和提醒", "让上课和个人日程提醒准时送达"),
     Update("安装应用", "从应用内安装已核验签名的聚·济更新"),

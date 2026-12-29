@@ -77,7 +77,7 @@ internal fun NotificationSettings(
                 lessons.edit().putBoolean("enabled", active).apply()
                 if (active && !allowed && Build.VERSION.SDK_INT >= 33) request.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                 AgendaReceiver.enqueue(context)
-            }, "上课提醒", summary = "按调课后的时间提醒，包含个人日程")
+            }, "上课提醒", summary = "按调课后的时间提醒，包含个人日程、会议和讲座")
             if (courseOn) {
                 ActionCard("提前提醒", "上课前 $minutes 分钟") {
                     val input = android.widget.EditText(context).apply {
@@ -109,15 +109,15 @@ internal fun NotificationSettings(
                 prefs.edit().putBoolean("enabled", active).apply()
                 if (active && !allowed && Build.VERSION.SDK_INT >= 33) request.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                 scope.launch { Reminders.refresh(context, suppressPast = active) }
-            }, "通知提醒", summary = "仅提醒新公告和即将截止的作业")
+            }, "通知提醒", summary = "提醒新公告和即将截止的待办")
             ActionCard("系统通知权限", if (allowed) "已授权" else "未授权") {
                 context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                     .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
             }
             if (enabled) {
                 val options = listOf("quiet" to "夜间免打扰 · 23:00 至 08:00", ONE_SOURCE_ID to "教务新公告",
-                    CANVAS_SOURCE_ID to "Canvas 新公告", "lead24" to "作业提前 24 小时", "lead2" to "作业提前 2 小时",
-                    "lead1" to "作业提前 1 小时")
+                    CANVAS_SOURCE_ID to "Canvas 新公告", "lead24" to "待办提前 24 小时", "lead2" to "待办提前 2 小时",
+                    "lead1" to "待办提前 1 小时")
                 for ((key, label) in options) {
                     var checked by remember(key) { mutableStateOf(prefs.getBoolean(key, key != "lead1")) }
                     SuperSwitch(checked, {

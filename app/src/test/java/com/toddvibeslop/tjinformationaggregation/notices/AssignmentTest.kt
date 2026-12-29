@@ -36,6 +36,15 @@ class AssignmentTest {
         assertFalse(isSchoolIdentityPage("https://1.tongji.edu.cn/workbench"))
     }
 
+    @Test fun retryIdentityOnceOnlyOnTransientFailure() = runTest {
+        for (status in listOf(503, 401, 429)) {
+            val transport = FakeTransport { _, _ -> CanvasHttpResponse(status, "") }
+            val result = assignmentDetails("5") { CanvasApiClient(transport) }
+            assertTrue(result.items.isEmpty())
+            assertEquals(if (status == 503) 2 else 1, transport.requests.size)
+        }
+    }
+
     @Test fun sessionChecksAccountBeforeReadingAndDoesNotSendBearer() = runTest {
         val transport = FakeTransport { url, headers ->
             assertTrue(url.endsWith("/users/self"))

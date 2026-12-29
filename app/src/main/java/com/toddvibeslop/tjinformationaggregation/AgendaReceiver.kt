@@ -77,7 +77,8 @@ class AgendaReceiver : BroadcastReceiver() {
             val today = LocalDate.now(campusZone)
             val term = school.activeTerm.value
             val base = school.currentTimetable()?.let { realScheduleDisplay(it, today) } ?: calendarScheduleDisplay(today, active = term)
-            val items = base.adjusted(planStore(context, owner, term.id).changes()).timeline()
+            val inbox = com.toddvibeslop.tjinformationaggregation.notices.readInbox(context)
+            val items = base.adjusted(planStore(context, owner, term.id).changes() + inbox.appointments).timeline()
             val now = System.currentTimeMillis()
             var next = Long.MAX_VALUE
             if (enabled) {
@@ -121,7 +122,7 @@ class AgendaReceiver : BroadcastReceiver() {
                 }.isSuccess
                 if (!scheduled) alarm.setAndAllowWhileIdle(if (enabled) AlarmManager.RTC_WAKEUP else AlarmManager.RTC, next, pending)
             }
-            if (widgets.isNotEmpty()) renderWidgets(context, widgets, items, now, today)
+            if (widgets.isNotEmpty()) renderWidgets(context, widgets, items, now, today, inbox)
         }
 
         private fun NotificationManager.cancelAllClasses(keep: Set<String> = emptySet()) {

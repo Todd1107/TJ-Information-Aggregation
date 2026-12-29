@@ -95,7 +95,7 @@ internal fun CampusDirectory(compact: Boolean, onOpen: (CampusLink) -> Unit, act
         }
         val apps: @Composable () -> Unit = {
             SettingsSection("课程平台") {
-                PushSource.entries.forEach { source ->
+                PushSource.entries.filterNot { it.chat }.forEach { source ->
                     ActionCard(source.label, "打开课程应用", thumbnail = { AppThumbnail(source) }) {
                         unavailable = if (openCourseApp(context, source.packageName)) null else "请先安装对应的课程应用"
                     }
@@ -207,13 +207,13 @@ internal fun ListenerSettings() {
                     prefs.edit().putBoolean(source.packageName, selected).apply()
                     if (selected && permitted) com.toddvibeslop.tjinformationaggregation.notices.refreshDeviceNotices(context, source)
                     if (selected && !permitted) context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                }, source.label, summary = if (enabled && !permitted) "等待系统授权" else if (enabled && com.toddvibeslop.tjinformationaggregation.notices.connected) "监听已连接" else if (enabled) "等待系统连接" else "收集手机收到的课程通知")
+                }, source.label, summary = if (enabled && !permitted) "等待系统授权" else if (enabled && com.toddvibeslop.tjinformationaggregation.notices.connected) "监听已连接" else if (enabled) "等待系统连接" else if (source.chat) "本机筛选学习消息，需开启消息详情" else "收集手机收到的课程通知")
             }
             ActionCard("系统通知访问", if (permitted) "已授权" else "未授权") {
                 context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             }
         }
-        Text("只保存所选应用的通知标题和正文。关闭开关后停止收集，保留已有记录。",
+        Text("微信和 QQ 仅保存识别到的学习通知，可能包含群名、昵称和正文。无法读取聊天记录或隐藏的内容。关闭后停止收集，保留已有记录。",
             Modifier.padding(horizontal = 16.dp), style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
     }
 }
