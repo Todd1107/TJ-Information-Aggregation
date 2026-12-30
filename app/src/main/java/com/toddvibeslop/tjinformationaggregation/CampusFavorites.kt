@@ -139,7 +139,7 @@ internal fun ManageFavorites(favorites: CampusFavorites, action: ScheduleMenuAct
                         }
                     }
                     if (adding) favorites.defaults.filterNot { it in favorites.links }.forEach { link ->
-                        ActionCard(link.title, link.detail, "添加") { favorites.toggle(link) }
+                        ActionCard(link.title, link.detail, "添加", navigate = false) { favorites.toggle(link) }
                     }
                 }
             }

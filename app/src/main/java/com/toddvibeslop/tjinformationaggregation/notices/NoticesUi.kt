@@ -25,7 +25,7 @@ import kotlinx.coroutines.delay
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.rotate
+import com.toddvibeslop.tjinformationaggregation.DisclosureArrow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.selected
@@ -59,8 +59,6 @@ import java.time.format.DateTimeFormatter
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 
 private val noticeTimeFormatter: DateTimeFormatter =
     DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.of("Asia/Shanghai"))
@@ -161,9 +159,7 @@ internal fun NoticesPage(
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(label, color = if (partial && !refreshing) scheme.primary else scheme.onSurfaceVariantSummary,
                         style = fonts.footnote1)
-                    val angle by animateFloatAsState(if (details) -90f else 90f, Motion.paging, label = "同步详情")
-                    Icon(MiuixIcons.ChevronForward, null, Modifier.size(16.dp).rotate(angle),
-                        tint = scheme.onSurfaceVariantSummary)
+                    DisclosureArrow(details, Modifier.size(16.dp))
                 }
                 Box(Modifier.size(44.dp).background(scheme.surfaceContainer, CircleShape).press(enabled = !refreshing) {
                     scanned = true
@@ -509,11 +505,6 @@ internal fun assignmentCompleted(
 
 @Composable
 private fun FoldableSectionHeader(title: String, count: String, expanded: Boolean, onToggle: () -> Unit) {
-    val rotation by animateFloatAsState(
-        if (expanded) 90f else 0f,
-        animationSpec = Motion.paging,
-        label = "通知分组箭头",
-    )
     Row(
         Modifier.fillMaxWidth()
             .semantics {
@@ -535,8 +526,7 @@ private fun FoldableSectionHeader(title: String, count: String, expanded: Boolea
             fontWeight = FontWeight.Medium,
         )
         if (count.isNotBlank()) Text(count, color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
-        Icon(MiuixIcons.ChevronForward, null, Modifier.size(19.dp).rotate(rotation),
-            tint = scheme.onSurfaceVariantSummary)
+        DisclosureArrow(expanded, Modifier.size(19.dp))
     }
 }
 
@@ -581,7 +571,7 @@ internal fun AssignmentDetailPage(
         Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(20.dp))) {
             if (meta.isNotEmpty()) {
                 var expanded by rememberSaveable(assignment.remoteId) { mutableStateOf(false) }
-                ActionCard("作业信息", "", if (expanded) "收起" else "展开") { expanded = !expanded }
+                ActionCard("作业信息", "", expanded = expanded) { expanded = !expanded }
                 AnimatedVisibility(expanded) {
                     Text(meta.joinToString("\n"), Modifier.padding(16.dp, 8.dp, 16.dp, 16.dp),
                         style = fonts.body2, color = scheme.onSurfaceVariantSummary)

@@ -134,7 +134,7 @@ internal fun EditPlan(base: ScheduleDisplay, initial: Change, close: () -> Unit,
             batch.forEachIndexed { i, rule ->
                 val conflict = rule.kind == ChangeKind.Transfer && preview.hasConflict(LocalDate.parse(rule.target))
                 ActionCard("${i+1}. ${rule.summary}", rule.dates + if (conflict) " · 时间冲突" else "",
-                    if (index == i) "编辑中" else "编辑") { index = i }
+                    if (index == i) "编辑中" else "编辑", navigate = false) { index = i }
             }
         }
         if (!personal) {

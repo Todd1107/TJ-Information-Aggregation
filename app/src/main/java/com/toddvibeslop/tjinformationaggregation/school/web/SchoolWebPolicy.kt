@@ -35,5 +35,5 @@ object SchoolWebPolicy {
     }
 
     fun isAllowedExtraction(raw: String): Boolean =
-        normalizedUrl(raw) in TongjiSchoolConfig.allowedExtractionUrls
+        isAllowedNavigation(raw) && normalizedUrl(raw) in TongjiSchoolConfig.allowedExtractionUrls
 }

@@ -34,6 +34,18 @@ internal val assignment = Regex("作业|课后任务|任务点|实验报告|练�
 private val action = Regex("发布|截止|截至|提交|布置|上交|完成|请|下节课|准备|预习|展示|填写|发群|交到|务必|记得|按时|上传|前交|要交|需交")
 private val bulletin = Regex("期末测试|考试安排|考试通知|考试时间|准考证|考场|座位安排|选课|补选|调课|停课|换教室|雨天课|课程安排|课件已|报名链接|岗位查询|义务劳动|奖学金|课程通知|补课|招募|项目.{0,50}申请|申请.{0,20}项目")
 private val stripLink = Regex("""https?://\S+""",RegexOption.IGNORE_CASE)
+private val deadlineLabel = Regex("""(?:截止时间|截止日期|提交期限|最晚提交时间|截止)\s*[:：为]\s*([^\n，。；]{2,80})""")
+
+// An explicit deadline can continue in the next chat fragment. Never take an earlier opening time.
+private fun deadlineText(text: String): String? {
+    val match = deadlineLabel.find(text) ?: return null
+    val line = match.groupValues[1]
+    if (clock.containsMatchIn(line)) return line
+    val rest = text.drop(match.range.last + 1).trimStart()
+    if (rest.isEmpty()) return line
+    val next = rest.substringBefore('\n').trimStart('，', '。', '；', ' ').removePrefix("时间：").trim()
+    return if (clock.find(next)?.range?.first == 0) "$line $next" else line
+}
 private val timeLabel = Regex("""(?:活动时间|会议时间|讲座时间|时间|截止日期|截止)\s*[:：为]\s*([^\n，。；]{2,80})""")
 private val calendarDate = Regex("""(?<!\d)(?:(20\d\d)[年./-])?(1[0-2]|0?[1-9])[月./-](3[01]|[12]\d|0?[1-9])(?!\d)(?:日|号)?""")
 private val weekday = Regex("""(下下|下|本|这)?(?:星期|周|礼拜)([一二三四五六日天])""")
@@ -219,10 +231,11 @@ internal fun recognize(body: String, base: LocalDate, group: String = "", sender
     }.orEmpty()
     val context = (if (course.isNotEmpty()) 2 else 0) + (if (teacher.containsMatchIn(sender)) 2 else 0) +
         (if (atAll.containsMatchIn(raw) || "同学" in raw) 1 else 0)
-    val whenLine = timeLabel.find(text)?.groupValues?.get(1)
+    val deadline = if (assignment.containsMatchIn(text)) deadlineText(text) else null
+    val whenLine = deadline ?: timeLabel.find(text)?.groupValues?.get(1)
     val schedule = whenLine ?: text
     val day = readDay(schedule, base) ?: if (whenLine != null) readDay(text,base) else null
-    val first = clock.find(schedule) ?: if (whenLine != null) clock.find(text) else null
+    val first = clock.find(schedule) ?: if (whenLine != null && deadline == null) clock.find(text) else null
     val nameContext = teacher.containsMatchIn(group) || teacher.containsMatchIn(sender) || course.isNotEmpty()
     val groupMeeting = nameContext && meeting.containsMatchIn(group) && activity.containsMatchIn(text)
     val practiceOffer = "习题课" in text && ("报名" in text || "欢迎" in text)
@@ -258,5 +271,7 @@ internal fun recognize(body: String, base: LocalDate, group: String = "", sender
     val lines = text.split(sentences).map { it.trim() }.filter { it.length > 2 }
     val subject = when(kind) { TALK -> lecture; MEETING -> meeting; HOMEWORK -> assignment; else -> bulletin }
     val title = lines.firstOrNull { subject.containsMatchIn(it) } ?: lines.firstOrNull() ?: text
-    return Recognition(kind, title.take(64), day?.toString(), start?.toString(), end?.toString(), room, course)
+    val range = kind == TALK || kind == MEETING
+    val at = if (kind == HOMEWORK && end != null) end else start
+    return Recognition(kind, title.take(64), day?.toString(), at?.toString(), end?.takeIf { range }?.toString(), room, course)
 }

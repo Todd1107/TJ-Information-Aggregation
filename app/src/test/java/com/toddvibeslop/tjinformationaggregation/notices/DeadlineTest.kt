@@ -1,5 +1,8 @@
 package com.toddvibeslop.tjinformationaggregation.notices
 
+import com.toddvibeslop.tjinformationaggregation.PlanField
+import com.toddvibeslop.tjinformationaggregation.personal
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
@@ -42,6 +45,52 @@ END:VCALENDAR""", emptyList()
         val precise = AssignmentMerge.mergeCalendar("a", listOf(calendar("20270103T180000")), listOf(next), 4L).single()
         assertEquals(calendar("20270103T180000").dueAtEpochMs, precise.dueAtEpochMs)
         assertEquals("", precise.submissionTypes)
+    }
+
+    @Test fun deadlineUsesOneInstantAndKeepsLocation() {
+        val date = LocalDate.of(2027, 1, 2)
+        val work = Todo(title = "实验报告", kind = HOMEWORK, place = "北楼", end = "18:00")
+        assertEquals(PlanField.Deadline, work.clockField)
+        assertEquals("截止时间", work.clockField.label)
+        val updated = work.withPickedClock(work.clockField, date, personal(date).copy(startTime = "23:59", endTime = "10:00"))
+        assertEquals("23:59", updated.time)
+        assertEquals("2027-01-02", updated.day)
+        assertEquals("北楼", updated.place)
+        assertEquals(null, updated.end)
+        assertEquals(null, updated.schedule())
+        assertEquals(PlanField.Deadline, Todo(kind = OTHER).clockField)
+    }
+
+    @Test fun eventRetainsRangeUntilConvertedToHomework() {
+        val day = LocalDate.of(2027, 1, 2)
+        for (kind in listOf(MEETING, TALK)) {
+            val event = Todo(kind = kind, day = day.toString(), time = "18:00", leads = listOf(15))
+            assertEquals(PlanField.Start, event.clockField)
+            val edited = event.withPickedClock(PlanField.End, day, personal(day).copy(endTime = "20:30"))
+            assertEquals("18:00", edited.schedule()?.startTime)
+            assertEquals("20:30", edited.schedule()?.endTime)
+            val work = edited.reclassify(HOMEWORK)
+            assertEquals(null, work.end)
+            assertEquals(null, work.leads)
+        }
+    }
+
+    @Test fun preferExplicitDeadlineOverOpeningTime() {
+        val day = LocalDate.of(2027, 1, 2)
+        val work = requireNotNull(recognize("作业开放时间：今天 09:00，截止时间：明天 20:00", day))
+        assertEquals("2027-01-03", work.day)
+        assertEquals("20:00", work.time)
+        val dateOnly = requireNotNull(recognize("作业开放时间：今天 09:00，截止日期：明天", day))
+        assertEquals(null, dateOnly.time)
+        val range = requireNotNull(recognize("请在明天 13:00-15:00 提交作业", day))
+        assertEquals("15:00", range.time)
+        assertEquals(null, range.end)
+    }
+
+    @Test fun exactQuietBoundaryStillSchedulesBeforeDue() {
+        val due = time(2,8)
+        assertEquals(listOf(time(1,22,55)), Reminders.reminderTimes(due, listOf(2,1), true))
+        assertEquals(listOf(due), Reminders.reminderTimes(time(2,8,1), listOf(1), true))
     }
 
     @Test fun quietTimeMovesRemindersBeforeOvernightDeadline() {

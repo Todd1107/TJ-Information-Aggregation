@@ -26,7 +26,7 @@ internal fun TaskOptions(item: Todo, row: TaskRow?, change: (Todo) -> Unit, clos
             item.leads.isEmpty() -> "不提醒"
             else -> "${item.leads.size} 次提醒"
         }
-        ActionCard(if (row == null) "课程与提醒" else "课程、提醒与合并", summary, if (expanded) "收起" else "设置") { expanded = !expanded }
+        ActionCard(if (row == null) "课程与提醒" else "课程、提醒与合并", summary, expanded = expanded) { expanded = !expanded }
         if (expanded) {
             val keys = listOf(null, "") + subjects.map { it.subjectKey }
             WindowDropdown(listOf("自动匹配", "无课程") + subjects.map { (it.title + " " + it.teacher).trim() },
@@ -62,13 +62,13 @@ internal fun TaskOptions(item: Todo, row: TaskRow?, change: (Todo) -> Unit, clos
                         Modifier.padding(14.dp), color = scheme.onSurfaceVariantSummary, style = fonts.body2)
                 }
                 row.children.forEach { child ->
-                    ActionCard(child.title, "已合并", "拆出") { links.change(child.copy(parent = null, standalone = true)); close() }
+                    ActionCard(child.title, "已合并", "拆出", navigate = false) { links.change(child.copy(parent = null, standalone = true)); close() }
                 }
                 val originals = row.notices.flatMap(board::originals)
                 if (originals.size > 1 || row.assignment != null) {
                     originals.filter { it.taskId() != item.id && row.children.none { child -> child.id == it.taskId() } }.forEach { n ->
                         var confirm by remember(n.identity) { mutableStateOf(false) }
-                        ActionCard(n.platform(), n.body.take(64), if (confirm) "确认拆出" else "拆为待办") {
+                        ActionCard(n.platform(), n.body.take(64), if (confirm) "确认拆出" else "拆为待办", navigate = false) {
                             if (!confirm) confirm = true else {
                                 val hit = n.classify(subjects.map { it.title })
                                 links.change(Todo(n.taskId(), hit?.title ?: n.body.take(48).ifBlank { n.title },

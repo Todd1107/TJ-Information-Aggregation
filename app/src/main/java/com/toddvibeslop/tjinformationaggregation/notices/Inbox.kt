@@ -38,7 +38,8 @@ internal data class Todo(
 ) {
     val event get() = kind == MEETING || kind == TALK
     val local get() = id.startsWith("local:")
-    val epoch get() = day?.let { LocalDate.parse(it).atTime(LocalTime.parse(time ?: "23:59"))
+    @kotlinx.serialization.Transient
+    val epoch: Long? = day?.let { LocalDate.parse(it).atTime(LocalTime.parse(time ?: "23:59"))
         .atZone(campusZone).toInstant().toEpochMilli() }
 
     fun savedOver(original: Todo): Todo {
@@ -78,14 +79,17 @@ internal data class Todo(
     fun inHistory(now: Long): Boolean {
         if (done || cancelled) return true
         if (review.isNotBlank()) return false
-        val until = schedule()?.endTime
-        val cutoff = if (until == null) epoch else copy(time = until).epoch
+        val cutoff = if (event && day != null && time != null && !dismissed) {
+            LocalDate.parse(day).atTime(LocalTime.parse(eventEnd())).atZone(campusZone).toInstant().toEpochMilli()
+        } else epoch
         return cutoff != null && cutoff < now
     }
 
+    private fun eventEnd() = end ?: minuteClock((clockMinute(requireNotNull(time)) + 60).coerceAtMost(1439))
+
     fun schedule(): Change? {
         if (!event || cancelled || review.isNotBlank() || day == null || time == null || done || dismissed) return null
-        val until = end ?: minuteClock((clockMinute(time) + 60).coerceAtMost(1439))
+        val until = eventEnd()
         if (until <= time) return null
         return Change(ChangeKind.Personal, day, title = title, room = place, startTime = time,
             endTime = until, id = "todo:$id")
@@ -278,13 +282,15 @@ internal fun inbox(notices: List<NoticeEntity>, assignments: List<AssignmentEnti
 }
 
 // Background alarms and the UI use the same projection, including local corrections.
-internal suspend fun readInbox(context: Context): Inbox {
+internal suspend fun readInbox(context: Context): Inbox =
+    readInbox(context, CanvasCredentialStore(context).load()?.accountKey, null)
+
+internal suspend fun readInbox(context: Context, canvas: String?, cached: List<NoticeEntity>?): Inbox {
     val school = RoomSchoolRepository(context)
     val term = school.activeTerm.value
     val dao = NoticesDatabase.get(context).noticeDao()
-    val canvas = CanvasCredentialStore(context).load()?.accountKey
     val notices = dao.listNotices(DEVICE_SOURCE, DEVICE_ACCOUNT) +
-        canvas?.let { dao.listNotices(CANVAS_SOURCE_ID, it) }.orEmpty()
+        canvas?.let { cached ?: dao.listNotices(CANVAS_SOURCE_ID, it) }.orEmpty()
     return inbox(notices, canvas?.let { dao.listAssignments(CANVAS_SOURCE_ID, it) }.orEmpty(),
         school.currentTimetable()?.courses.orEmpty().map { it.name },
         planStore(context, term.accountKey, term.id).todoEdits(), rules = recognitionRules(context))

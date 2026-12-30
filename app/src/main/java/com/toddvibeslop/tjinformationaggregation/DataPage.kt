@@ -207,7 +207,7 @@ private fun CacheActions() {
         groups.forEach { (label, info) ->
             val (files, size) = info
             ActionCard(label, Formatter.formatFileSize(app, size),
-                if (confirm == label) "确认清除" else if (size == 0L) "无缓存" else "清除") {
+                if (confirm == label) "确认清除" else if (size == 0L) "无缓存" else "清除", navigate = false) {
                 if (size > 0) {
                     if (confirm != label) confirm = label else {
                         confirm = null

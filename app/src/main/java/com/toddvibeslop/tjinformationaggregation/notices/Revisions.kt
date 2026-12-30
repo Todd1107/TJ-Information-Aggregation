@@ -152,7 +152,11 @@ internal fun TaskRow.revise(update: Revision, group: List<NoticeEntity>): TaskRo
         update.cancel -> old.copy(cancelled = true, review = "")
         update.hold -> old.copy(day = null, time = null, end = null, review = "已延期，等待新时间")
         else -> old.copy(day = update.day ?: old.day, time = update.start ?: old.time,
-            end = if (update.start != null) update.end ?: old.end?.takeIf { update.start == old.time } else old.end,
+            end = when {
+                !old.event -> null
+                update.start != null -> update.end ?: old.end?.takeIf { update.start == old.time }
+                else -> old.end
+            },
             place = update.room ?: old.place, review = "")
     }
     val diff = buildList {
@@ -168,7 +172,7 @@ internal fun TaskRow.revise(update: Revision, group: List<NoticeEntity>): TaskRo
     return copy(task = revised, notices = notices + group, changes = log)
 }
 
-internal fun Todo.period() = listOfNotNull(day, time?.let { it + (end?.let { s -> "–$s" } ?: "") })
+internal fun Todo.period() = listOfNotNull(day, time?.let { it + (end?.takeIf { event }?.let { s -> "–$s" } ?: "") })
     .joinToString(" ").ifEmpty { "时间待定" }
 
 internal fun TaskRow.withReview(accepted: String?): TaskRow {

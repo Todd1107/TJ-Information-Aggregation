@@ -64,21 +64,23 @@ internal fun CourseLinks(entry: ScheduleEntry, close: () -> Unit) {
     CourseNotes(entry)
     ColorOptions(color) { color = it; links.tint(key, it) }
     if (tasks.isNotEmpty() || news.isNotEmpty() || exams.isNotEmpty()) {
-        ActionCard("课程动态", "${tasks.size} 项待办 · ${news.size} 条通知 · ${exams.size} 场考试", if (expanded) "收起" else "展开") {
+        ActionCard("课程动态", "${tasks.size} 项待办 · ${news.size} 条通知 · ${exams.size} 场考试", expanded = expanded) {
             expanded = !expanded
         }
-        if (expanded) {
-            exams.forEach { Text("考试  ${it.startAt.replace('T', ' ')}  ${it.location}", Modifier.padding(12.dp), color = scheme.onSurface) }
-            tasks.forEach { row ->
-                ActionCard(row.task.title, listOfNotNull(row.task.kind, row.task.day, row.task.time).joinToString(" · ")) {
-                    close()
-                    links.show(row)
+        androidx.compose.animation.AnimatedVisibility(expanded) {
+            Column {
+                exams.forEach { Text("考试  ${it.startAt.replace('T', ' ')}  ${it.location}", Modifier.padding(12.dp), color = scheme.onSurface) }
+                tasks.forEach { row ->
+                    ActionCard(row.task.title, listOfNotNull(row.task.kind, row.task.day, row.task.time).joinToString(" · ")) {
+                        close()
+                        links.show(row)
+                    }
                 }
-            }
-            news.forEach { n ->
-                ActionCard(n.title, n.platform() + " · " + formatNoticeTime(n.postedAtEpochMs)) {
-                    close()
-                    links.read(n)
+                news.forEach { n ->
+                    ActionCard(n.title, n.platform() + " · " + formatNoticeTime(n.postedAtEpochMs)) {
+                        close()
+                        links.read(n)
+                    }
                 }
             }
         }

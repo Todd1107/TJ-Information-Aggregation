@@ -56,7 +56,8 @@ internal fun ConflictList(plan: ScheduleDisplay, pending: List<Change>) {
     if (conflicts.isEmpty()) return
     var expanded by remember { mutableStateOf(false) }
     SettingsSection("时间冲突 · 仍可保存") {
-        ActionCard(conflicts.first(), if (expanded) "收起" else "查看全部重叠安排") { expanded = !expanded }
+        if (conflicts.size == 1) Text(conflicts.first(), Modifier.padding(16.dp), color = scheme.onSurface)
+        else ActionCard(conflicts.first(), "共 ${conflicts.size} 项重叠安排", expanded = expanded) { expanded = !expanded }
         if (expanded) conflicts.drop(1).forEach { Text(it, Modifier.padding(16.dp), color = scheme.onSurface) }
     }
 }

@@ -158,7 +158,7 @@ internal fun CorrectionDialog(item: NoticeEntity, close: () -> Unit, ignored: ()
                 val result = recognize(item.signalText(), item.date())
                 val draft = row?.task ?: Todo(item.taskId(), result?.title ?: item.title, day = result?.day,
                     time = result?.time, end = result?.end, place = result?.place.orEmpty())
-                tasks.edit(draft.copy(kind = kind))
+                tasks.edit(draft.reclassify(kind))
                 close()
             }
         }
@@ -196,7 +196,7 @@ internal fun Evidence(row: TaskRow?, notice: NoticeEntity? = null) {
         var expanded by remember(t?.id) { mutableStateOf(t?.review?.isNotBlank() == true) }
         SettingsSection("变更记录") {
             ActionCard(changes.last().description, formatNoticeTime(changes.last().at),
-                if (expanded) "收起" else "全部 ${changes.size} 条") { expanded = !expanded }
+                "${changes.size} 条", expanded = expanded) { expanded = !expanded }
             AnimatedVisibility(expanded) {
                 Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for (log in changes.dropLast(1).asReversed()) {
@@ -212,7 +212,7 @@ internal fun Evidence(row: TaskRow?, notice: NoticeEntity? = null) {
     if (unlinked) Text("待核对 · 无法唯一匹配原事项，原安排未改动。", color = scheme.primary, style = fonts.body2)
     val count = originals.size + if (row?.assignment != null) 1 else 0
     SettingsSection("") {
-        ActionCard("来源与原文 · $count 条", "", if (open) "收起" else "展开") { open = !open }
+        ActionCard("来源与原文 · $count 条", "", expanded = open) { open = !open }
         AnimatedVisibility(open) {
             Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 val terms = originals.flatMap { n ->

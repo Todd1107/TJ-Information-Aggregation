@@ -20,6 +20,8 @@ class CanvasCoreTest {
     }
 
     @Test fun onlyCanvasHttpsUrlsAreAllowed() {
+        assertFalse(CanvasUrlPolicy.isAllowedApiUrl("https://canvas.tongji.edu.cn/api/v1/%2e%2e/login"))
+        assertFalse(CanvasUrlPolicy.isAllowedWebUrl("https://canvas.tongji.edu.cn/courses/1%2f2"))
         assertTrue(CanvasUrlPolicy.isAllowedApiUrl("https://canvas.tongji.edu.cn/api/v1/courses?x=1"))
         assertTrue(CanvasUrlPolicy.isAllowedWebUrl("https://canvas.tongji.edu.cn/courses/1/discussion_topics/2"))
         assertEquals(

@@ -47,7 +47,8 @@ private fun specialScreens(context: Context, access: Access): List<Intent> {
         Access.Send -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
         Access.AutoStart -> Intent("miui.intent.action.OP_AUTO_START").setPackage("com.miui.securitycenter")
         Access.Listen -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-        Access.Alarm -> Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, app)
+        Access.Alarm -> if (android.os.Build.VERSION.SDK_INT >= 31) Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, app)
+            else return emptyList()
         Access.Update -> Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, app)
     }
     return listOf(screen, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, app))

@@ -38,6 +38,12 @@ internal fun AlarmManager.precise() = Build.VERSION.SDK_INT < 31 || canScheduleE
 
 class AgendaReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED,
+            Intent.ACTION_MY_PACKAGE_REPLACED, TICK -> Unit
+            else -> if (Build.VERSION.SDK_INT < 31 ||
+                intent.action != AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED) return
+        }
         val pending = goAsync()
         scope.launch {
             try { refresh(context) } finally { pending.finish() }
@@ -45,6 +51,7 @@ class AgendaReceiver : BroadcastReceiver() {
     }
 
     companion object {
+        private const val TICK = "com.toddvibeslop.tjinformationaggregation.AGENDA_TICK"
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val lock = Mutex()
 
@@ -72,9 +79,9 @@ class AgendaReceiver : BroadcastReceiver() {
 
         private suspend fun rebuild(context: Context) {
             val alarm = context.getSystemService(AlarmManager::class.java)
-            val pending = PendingIntent.getBroadcast(context, 51, Intent(context, AgendaReceiver::class.java),
+            val pending = PendingIntent.getBroadcast(context, 51, Intent(context, AgendaReceiver::class.java).setAction(TICK),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            val widgetTick = PendingIntent.getBroadcast(context, 52, Intent(context, AgendaReceiver::class.java),
+            val widgetTick = PendingIntent.getBroadcast(context, 52, Intent(context, AgendaReceiver::class.java).setAction(TICK),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val prefs = coursePrefs(context)
             val enabled = prefs.getBoolean("enabled", false) && Reminders.allowed(context)

@@ -49,7 +49,7 @@ internal object Reminders {
                 !quiet -> time
                 quietEnd(time) < due -> quietEnd(time)
                 else -> {
-                    val day = if (deadline.hour < 8) deadline.toLocalDate().minusDays(1) else deadline.toLocalDate()
+                    val day = if (deadline.hour <= 8) deadline.toLocalDate().minusDays(1) else deadline.toLocalDate()
                     day.atTime(22, 55).atZone(deadline.zone).toInstant().toEpochMilli()
                 }
             }
@@ -97,12 +97,15 @@ internal object Reminders {
                 val changes = prefs.edit()
                 val rules = recognitionRules(context)
                 val activeCanvas = CanvasCredentialStore(context).load()?.accountKey
+                var canvasNotices: List<NoticeEntity>? = null
                 for (source in listOf(CANVAS_SOURCE_ID, ONE_SOURCE_ID)) {
                     for (account in dao.accounts(source)) {
                         if (source == CANVAS_SOURCE_ID && account != activeCanvas) continue
                         if (source == ONE_SOURCE_ID && onePrefs(context).getString("account", null) != account) continue
                         val prefix = "$account/$source/"
-                        val notices = dao.listNotices(source, account).filter(rules::allows)
+                        val cached = dao.listNotices(source, account)
+                        if (source == CANVAS_SOURCE_ID) canvasNotices = cached
+                        val notices = cached.filter(rules::allows)
                         val newest = notices.maxOfOrNull { it.firstSeenAtEpochMs } ?: 0L
                         val cutoff = prefs.getLong(prefix + "seen", newest)
                         val fresh = notices.filter {
@@ -135,7 +138,7 @@ internal object Reminders {
                 }
                 if (enabled) {
                     val leads = listOf(24, 2, 1).filter { prefs.getBoolean("lead$it", it != 1) }
-                    for (row in readInbox(context).tasks) {
+                    for (row in readInbox(context, activeCanvas, canvasNotices).tasks) {
                         val item = row.task
                         val due = item.homeworkDue(now) ?: continue
                         val times = homeworkTimes(item, now, leads, quiet)
@@ -231,11 +234,18 @@ class ReminderJob : JobService() {
 
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action ?: return
+        val tag = when (action) {
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED,
+            Intent.ACTION_MY_PACKAGE_REPLACED -> null
+            else -> intent.getStringExtra("later")?.takeIf {
+                it.length <= 512 && action == "later." + CanvasHtml.sha256(it)
+            } ?: return
+        }
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val tag = intent.getStringExtra("later")
-                val event = intent.getBooleanExtra("event", false)
+                val event = tag != null && intent.getBooleanExtra("event", false)
                 if (tag != null) {
                     Snoozes.defer(context, tag, event)
                     context.getSystemService(NotificationManager::class.java).cancel(tag, if (event) 51 else 1)

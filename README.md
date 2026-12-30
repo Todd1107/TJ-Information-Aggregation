@@ -4,7 +4,7 @@
 
 聚·济把同济大学的课表、考试、作业和校园消息放在一起，支持 Android 10 及以上的手机和平板。
 
-[下载 alpha-0.10.0 安装包](https://github.com/Todd1107/TJ-Information-Aggregation/releases/download/alpha-0.10.0/JuJi-alpha-0.10.0.apk) · [更新记录](https://github.com/Todd1107/TJ-Information-Aggregation/releases)
+[下载 alpha-0.10.1 安装包](https://github.com/Todd1107/TJ-Information-Aggregation/releases/download/alpha-0.10.1/JuJi-alpha-0.10.1.apk) · [更新记录](https://github.com/Todd1107/TJ-Information-Aggregation/releases)
 
 ## 日常使用
 

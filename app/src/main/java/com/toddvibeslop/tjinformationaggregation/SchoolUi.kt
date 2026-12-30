@@ -1,6 +1,12 @@
 package com.toddvibeslop.tjinformationaggregation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -130,16 +136,27 @@ internal fun SettingsSection(label: String, content: @Composable ColumnScope.() 
 }
 
 @Composable
+internal fun DisclosureArrow(expanded: Boolean, modifier: Modifier = Modifier.size(18.dp)) {
+    val angle = animateFloatAsState(if (expanded) -90f else 90f, Motion.paging, label = "展开收起")
+    Icon(MiuixIcons.ChevronForward, null, modifier.graphicsLayer { rotationZ = angle.value },
+        tint = scheme.onSurfaceVariantSummary)
+}
+
+@Composable
 internal fun ActionCard(
     title: String, detail: String, action: String? = null,
-    thumbnail: (@Composable () -> Unit)? = null, onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
+    thumbnail: (@Composable () -> Unit)? = null, onLongClick: (() -> Unit)? = null,
+    expanded: Boolean? = null, navigate: Boolean = true, onClick: () -> Unit,
 ) {
-    if (thumbnail == null && onLongClick == null && action == null) {
+    if (navigate && expanded == null && thumbnail == null && onLongClick == null && action == null) {
         top.yukonga.miuix.kmp.extra.SuperArrow(title, summary = detail.takeIf(String::isNotBlank), onClick = onClick)
         return
     }
     Row(
-        Modifier.fillMaxWidth().press(longClick = onLongClick, click = onClick).padding(16.dp),
+        Modifier.fillMaxWidth().semantics {
+            role = Role.Button
+            if (expanded != null) stateDescription = if (expanded) "已展开" else "已折叠"
+        }.press(longClick = onLongClick, click = onClick).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -151,7 +168,8 @@ internal fun ActionCard(
         if (action != null) {
             Text(action, color = scheme.onSurface, style = fonts.body2, fontWeight = FontWeight.Medium)
         }
-        Icon(MiuixIcons.ChevronForward, null, Modifier.size(16.dp), tint = scheme.onSurfaceVariantSummary)
+        if (expanded != null) DisclosureArrow(expanded)
+        else if (navigate) Icon(MiuixIcons.ChevronForward, null, Modifier.size(16.dp), tint = scheme.onSurfaceVariantSummary)
     }
 }
 

@@ -119,6 +119,21 @@ internal fun TodoCard(row: TaskRow, now: Long, open: () -> Unit) {
     }
 }
 
+internal val Todo.clockField get() = if (event) PlanField.Start else PlanField.Deadline
+
+internal fun Todo.withPickedClock(field: PlanField, date: LocalDate, value: Change): Todo = when (field) {
+    PlanField.Deadline -> copy(day = date.toString(), time = value.startTime, end = null)
+    PlanField.Start -> copy(day = date.toString(), time = value.startTime)
+    PlanField.End -> copy(end = value.endTime)
+    else -> this
+}
+
+internal fun Todo.reclassify(category: String): Todo {
+    val next = copy(kind = category)
+    return next.copy(end = end.takeIf { next.event }, leads = leads.takeIf { event == next.event && category != OTHER },
+        parent = parent.takeIf { kind == category })
+}
+
 @Composable
 internal fun EditTodo(initial: Todo, close: () -> Unit, save: (Todo?) -> Unit) {
     val plan = LocalPlan.current ?: return
@@ -129,16 +144,15 @@ internal fun EditTodo(initial: Todo, close: () -> Unit, save: (Todo?) -> Unit) {
     val item = draft ?: return
     val nextHour = remember { java.time.ZonedDateTime.now(campusZone).plusHours(1).withMinute(0) }
     val day = item.day?.let { LocalDate.parse(it) } ?: nextHour.toLocalDate()
-    val suggested = if (day == nextHour.toLocalDate()) nextHour.hour * 60 else 540
+    val suggested = item.time?.let(::clockMinute) ?: if (day == nextHour.toLocalDate()) nextHour.hour * 60 else 540
     var picker by rememberSaveable { mutableStateOf<PlanField?>(null) }
     picker?.let { field ->
-        if (field == PlanField.Target) CalendarSheet("选择日期", day, LocalDate.of(2000,1,1), LocalDate.of(2100,12,31)) {
+        if (field == PlanField.Target) CalendarSheet(if (item.event) "选择日期" else "截止日期", day, LocalDate.of(2000,1,1), LocalDate.of(2100,12,31)) {
             if (it != null) draft = item.copy(day = it.toString())
             picker = null
-        } else PlanPicker(field, personal(day).copy(startTime = item.time ?: minuteClock(suggested),
-            endTime = item.end ?: item.schedule()?.endTime ?: minuteClock((suggested+60).coerceAtMost(1439))), plan) { value ->
-            if (value != null) draft = if (field == PlanField.Start) item.copy(day = day.toString(), time = value.startTime)
-                else item.copy(end = value.endTime)
+        } else PlanPicker(field, personal(day).copy(startTime = minuteClock(suggested),
+            endTime = if (item.event) item.end ?: minuteClock((suggested+60).coerceAtMost(1439)) else null), plan) { value ->
+            if (value != null) draft = item.withPickedClock(field, day, value)
             picker = null
         }
     }
@@ -155,7 +169,7 @@ internal fun EditTodo(initial: Todo, close: () -> Unit, save: (Todo?) -> Unit) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (kind in listOf(HOMEWORK, MEETING, TALK, OTHER)) {
                 HyperChip(kind, action = if (item.kind == kind) ChipAction.Primary else ChipAction.Neutral) {
-                    draft = item.copy(kind = kind)
+                    draft = item.reclassify(kind)
                 }
             }
         }
@@ -164,14 +178,19 @@ internal fun EditTodo(initial: Todo, close: () -> Unit, save: (Todo?) -> Unit) {
             InputRow("地点", item.place, "选填") { draft = item.copy(place = it) }
             InputRow("备注", item.note, "选填") { draft = item.copy(note = it) }
         }
-        SettingsSection(if (item.event) "日程" else "截止时间") {
-            ActionCard("日期", item.day ?: "未设置") { picker = PlanField.Target }
-            ActionCard(if (item.event) "开始时间" else "时间", item.time ?: "未设置") { picker = PlanField.Start }
-            if (item.event && item.time != null) ActionCard("结束时间", item.end ?: "默认 1 小时") { picker = PlanField.End }
-            if (item.day != null && item.time != null) ActionCard("仅保留日期", "") {
+        val timingTitle = when {
+            item.event -> "日程"
+            item.kind == HOMEWORK -> "提交期限"
+            else -> "期限"
+        }
+        SettingsSection(timingTitle) {
+            ActionCard(if (item.event) "日期" else "截止日期", item.day ?: "未设置") { picker = PlanField.Target }
+            ActionCard(item.clockField.label, item.time ?: "未设置") { picker = item.clockField }
+            if (item.event && item.time != null) ActionCard("结束时间", item.end ?: if (clockMinute(item.time) > 1379) "当天 23:59" else "默认 1 小时") { picker = PlanField.End }
+            if (item.day != null && item.time != null) ActionCard("仅保留日期", "", navigate = false) {
                 draft = item.copy(time = null, end = null)
             }
-            if (item.day != null || item.time != null) ActionCard("清除日期和时间", "") {
+            if (item.day != null || item.time != null) ActionCard("清除日期和时间", "", navigate = false) {
                 draft = item.copy(day = null, time = null, end = null)
             }
         }
@@ -200,7 +219,7 @@ internal fun EditTodo(initial: Todo, close: () -> Unit, save: (Todo?) -> Unit) {
                 done = row?.task?.done ?: item.done).savedOver(row?.task ?: initial))
         }
         if (row != null && (row.notices.isNotEmpty() || row.assignment != null)) Evidence(row)
-        if (existing && row?.assignment == null) {
+        if (existing && row.assignment == null) {
             var confirm by remember { mutableStateOf(false) }
             HyperChip(if (confirm) "确认移除" else if (item.local) "删除待办" else "移出待办，保留原通知",
                 Modifier.fillMaxWidth(), ChipAction.Destructive) {

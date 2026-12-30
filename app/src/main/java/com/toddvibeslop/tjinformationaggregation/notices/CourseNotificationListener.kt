@@ -216,13 +216,14 @@ class CourseNotificationListener : NotificationListenerService() {
     }
 
     private fun capture(source: PushSource, sbn: StatusBarNotification): Boolean {
-        val base = runCatching { deviceNotice(source, sbn.notification, sbn.postTime) }.getOrNull() ?: return false
         if (source.chat) {
             scope.launch {
                 try {
                     chatLock.withLock {
                         val rules = recognitionRules(applicationContext)
-                        val parts = chatParts(sbn.notification, base).filter { !handled.containsKey(it.remoteId) && rules.allows(it) }
+                        val chat = messageLines(sbn.notification)
+                        val base = deviceNotice(source, sbn.notification, sbn.postTime, chat) ?: return@launch
+                        val parts = chatParts(sbn.notification, base, chat).filter { !handled.containsKey(it.remoteId) && rules.allows(it) }
                             .sortedBy { it.postedAtEpochMs }
                         if (parts.isEmpty()) return@launch
                         val courses = rules.names(courses())
@@ -258,6 +259,7 @@ class CourseNotificationListener : NotificationListenerService() {
             }
             return true
         }
+        val base = runCatching { deviceNotice(source, sbn.notification, sbn.postTime) }.getOrNull() ?: return false
         val id = activeKeys.getOrPut(sbn.key) { CanvasHtml.sha256(sbn.key + ":" + sbn.postTime) }
         val item = base.copy(remoteId = id)
         val action = sbn.notification.contentIntent?.takeIf { it.creatorPackage == source.packageName }
@@ -290,20 +292,29 @@ class CourseNotificationListener : NotificationListenerService() {
     }
 }
 
-internal fun deviceNotice(source: PushSource, notification: Notification, time: Long): NoticeEntity? {
+@Suppress("DEPRECATION")
+internal fun messageLines(notification: Notification): List<ChatLine> = runCatching {
+    if (!notification.extras.containsKey(Notification.EXTRA_MESSAGES)) emptyList()
+    else if (android.os.Build.VERSION.SDK_INT >= 30) {
+        notification.extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.let {
+            Notification.MessagingStyle.Message.getMessagesFromBundleArray(it)
+        }.orEmpty().map { ChatLine(it.timestamp, it.senderPerson?.name?.toString(), it.text?.toString()) }
+    } else compatLines(notification)
+}.getOrDefault(emptyList())
+
+internal fun compatLines(notification: Notification): List<ChatLine> =
+    androidx.core.app.NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)
+        ?.messages.orEmpty().map { ChatLine(it.timestamp, it.person?.name?.toString(), it.text?.toString()) }
+
+internal fun deviceNotice(source: PushSource, notification: Notification, time: Long,
+                          chat: List<ChatLine> = messageLines(notification)): NoticeEntity? {
     if (notification.flags and (Notification.FLAG_GROUP_SUMMARY or Notification.FLAG_ONGOING_EVENT) != 0) return null
     val extras = notification.extras
     fun field(key: String) = extras.getCharSequence(key)?.toString()?.trim().orEmpty()
     val title = field(Notification.EXTRA_TITLE).ifBlank { field(Notification.EXTRA_TITLE_BIG) }
-    @Suppress("DEPRECATION")
-    val chat = runCatching {
-        extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.let {
-            Notification.MessagingStyle.Message.getMessagesFromBundleArray(it)
-        }
-    }.getOrNull().orEmpty()
     val lines = chat.mapNotNull { message ->
-        val body = message.text?.toString()?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-        message.senderPerson?.name?.takeIf { it.isNotBlank() }?.let { "$it：$body" } ?: body
+        val body = message.text?.trim()?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        message.sender?.takeIf { it.isNotBlank() }?.let { "$it：$body" } ?: body
     }
     val text = lines.joinToString("\n").ifBlank { field(Notification.EXTRA_BIG_TEXT) }
         .ifBlank { extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString("\n")?.trim().orEmpty() }
@@ -316,7 +327,7 @@ internal fun deviceNotice(source: PushSource, notification: Notification, time: 
     return NoticeEntity(
         sourceId = DEVICE_SOURCE, accountKey = DEVICE_ACCOUNT, remoteId = hash,
         courseId = source.packageName, courseName = source.label, title = heading,
-        summary = CanvasHtml.summary(content), body = content, author = chat.lastOrNull()?.senderPerson?.name?.toString()?.take(120), originalUrl = "",
+        summary = CanvasHtml.summary(content), body = content, author = chat.lastOrNull()?.sender?.take(120), originalUrl = "",
         postedAtEpochMs = time, createdAtEpochMs = time, fetchedAtEpochMs = time, firstSeenAtEpochMs = time,
         contentHash = hash, isRead = false, readAtEpochMs = null,
     )
@@ -324,13 +335,11 @@ internal fun deviceNotice(source: PushSource, notification: Notification, time: 
 
 // Never persist a whole MessagingStyle conversation or give one sender credit for other messages.
 @Suppress("DEPRECATION")
-internal fun chatParts(notification: Notification, base: NoticeEntity): List<NoticeEntity> {
+internal fun chatParts(notification: Notification, base: NoticeEntity,
+                       chat: List<ChatLine> = messageLines(notification)): List<NoticeEntity> {
     val extras = notification.extras
     val group = (extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()
         ?.takeIf { it.isNotBlank() } ?: base.title).replace(Regex("""\s*[(（]\d+条.*?[)）]$"""), "").trim().take(160)
-    val chat = extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.let {
-        Notification.MessagingStyle.Message.getMessagesFromBundleArray(it)
-    }.orEmpty()
     val prefix = Regex("""^(?:\[\d+条]\s*)?([^：:\n]{1,24})[：:]\s*""")
     fun part(line: String, author: String?, timestamp: Long): NoticeEntity? {
         val value = line.trim().take(5000)
@@ -350,7 +359,7 @@ internal fun chatParts(notification: Notification, base: NoticeEntity): List<Not
     // Some senders use the same timestamp for every line. Preserve their original order
     // across Room reloads without modifying the publication time or the content identity.
     if (chat.isNotEmpty()) return chat.mapIndexedNotNull { index, message ->
-        part(message.text?.toString().orEmpty(), message.senderPerson?.name?.toString(), message.timestamp)
+        part(message.text.orEmpty(), message.sender, message.time)
             ?.let { it.copy(createdAtEpochMs = it.postedAtEpochMs + index) }
     }
     val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)

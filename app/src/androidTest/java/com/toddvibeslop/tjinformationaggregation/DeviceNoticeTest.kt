@@ -21,6 +21,8 @@ class DeviceNoticeTest {
             Notification.MessagingStyle(android.app.Person.Builder().setName("我").build())
                 .addMessage("作业已发布", 100L, sender)
         ).build()
+        assertEquals(listOf(ChatLine(100L, "老师", "作业已发布")), compatLines(chat))
+        assertEquals(messageLines(chat), compatLines(chat))
         for (source in PushSource.entries) {
             assertEquals("课堂签到\n请及时完成", deviceNotice(source, inbox, 100L)?.body)
             val row = requireNotNull(deviceNotice(source, chat, 200L))

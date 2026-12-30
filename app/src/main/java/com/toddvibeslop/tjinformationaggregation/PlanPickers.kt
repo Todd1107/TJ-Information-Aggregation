@@ -35,7 +35,7 @@ import top.yukonga.miuix.kmp.icon.extended.*
 import top.yukonga.miuix.kmp.theme.miuixShape
 
 internal enum class PlanField(val label: String) {
-    Source("原上课日"), Target("选择日期"), Start("开始时间"), End("结束时间"),
+    Source("原上课日"), Target("选择日期"), Deadline("截止时间"), Start("开始时间"), End("结束时间"),
     First("开始节次"), Last("结束节次")
 }
 
@@ -163,7 +163,7 @@ private fun CalendarPanel(label: String, initial: LocalDate, lower: LocalDate, u
 @Composable
 private fun WheelPanel(field: PlanField, item: Change, plan: ScheduleDisplay, finish: (Change?) -> Unit) {
     val slot = field == PlanField.First || field == PlanField.Last
-    val start = field == PlanField.Start || field == PlanField.First
+    val start = field != PlanField.End && field != PlanField.Last
     val initial = if (start) item.startTime ?: plan.periods[item.first-1].first
         else item.endTime ?: plan.periods[item.last-1].second
     val hour = rememberPagerState(24 * 500 + clockMinute(initial) / 60) { 24000 }
@@ -178,7 +178,8 @@ private fun WheelPanel(field: PlanField, item: Change, plan: ScheduleDisplay, fi
             HyperChip("取消", icon = MiuixIcons.Close) { finish(null) }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(field.label, color = scheme.onSurface, style = fonts.title3)
-                val info = if (slot) plan.periods[index].let { "${it.first} – ${it.second}" }
+                val info = if (field == PlanField.Deadline) "${item.target}  $time"
+                    else if (slot) plan.periods[index].let { "${it.first} – ${it.second}" }
                     else if (start) "$time – ${item.endTime ?: plan.periods[item.last-1].second}"
                     else "${item.startTime ?: plan.periods[item.first-1].first} – $time"
                 Text(info, style = fonts.body2, color = scheme.onSurfaceVariantSummary)
@@ -187,8 +188,9 @@ private fun WheelPanel(field: PlanField, item: Change, plan: ScheduleDisplay, fi
                 finish(when (field) {
                     PlanField.First -> item.copy(first = index+1, last = maxOf(item.last, index+1))
                     PlanField.Last -> item.copy(last = index+1, first = minOf(item.first, index+1))
-                    PlanField.Start -> item.copy(startTime = time)
-                    else -> item.copy(endTime = time)
+                    PlanField.Start, PlanField.Deadline -> item.copy(startTime = time)
+                    PlanField.End -> item.copy(endTime = time)
+                    else -> error("Not a time field")
                 })
             }
         }

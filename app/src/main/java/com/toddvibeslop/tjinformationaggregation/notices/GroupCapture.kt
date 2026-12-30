@@ -50,9 +50,7 @@ internal fun captureNotice(source: PushSource, n: Notification, posted: Long, id
     // No case folding, prefix stripping, substring, fuzzy or content-based fallback.
     val name = conversation ?: title ?: return null
     if (groups.none { it.source == source && it.name == name }) return null
-    val messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)?.let {
-        Notification.MessagingStyle.Message.getMessagesFromBundleArray(it)
-    }.orEmpty().map { ChatLine(it.timestamp, it.senderPerson?.name?.toString(), it.text?.toString()) }
+    val messages = messageLines(n)
     return RawGroupNotice(source.packageName, name, posted, id, title, conversation,
         field(Notification.EXTRA_TEXT), field(Notification.EXTRA_BIG_TEXT),
         extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.map { it.toString() }.orEmpty(), messages)

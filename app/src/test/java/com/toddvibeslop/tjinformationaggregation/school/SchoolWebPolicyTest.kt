@@ -41,6 +41,7 @@ class SchoolWebPolicyTest {
             "https://1.tongji.edu.cn/GraduateStudentTimeTable",
             SchoolWebPolicy.normalizedUrl("https://1.tongji.edu.cn:443/GraduateStudentTimeTable?x=1#frag"),
         )
+        assertFalse(SchoolWebPolicy.isAllowedExtraction("https://name@1.tongji.edu.cn/StuExamEnquiries"))
         assertTrue(SchoolWebPolicy.isAllowedExtraction("https://1.tongji.edu.cn/StuExamEnquiries?x=1"))
         assertFalse(SchoolWebPolicy.isAllowedExtraction("https://1.tongji.edu.cn/OtherPage"))
         assertFalse(SchoolWebPolicy.isAllowedExtraction("https://iam.tongji.edu.cn/GraduateStudentTimeTable"))

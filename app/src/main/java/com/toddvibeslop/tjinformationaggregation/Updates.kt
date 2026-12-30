@@ -51,7 +51,8 @@ internal data class Release(val tag: String, val sha: String, val size: Long, va
 private fun <T> fetch(url: String, consume: (java.io.InputStream) -> T): T {
     var target = URL(url)
     repeat(5) {
-        check(target.protocol == "https" && target.host in setOf("api.github.com", "github.com",
+        check(target.protocol == "https" && target.userInfo == null && target.port in listOf(-1, 443) &&
+            target.host in setOf("api.github.com", "github.com",
             "release-assets.githubusercontent.com", "objects.githubusercontent.com"))
         val http = target.openConnection() as HttpsURLConnection
         try {
