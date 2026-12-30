@@ -268,12 +268,16 @@ internal fun ScheduleMenu(
         val width = minOf(maxWidth, 184.dp * scale)
         val rowHeight = 48.dp * scale
         val viewHeight = 68.dp * scale
-        val entries = if (kind == HeaderMenu.Directory) {
-            listOf(ScheduleMenuAction.AddFavorite, ScheduleMenuAction.ManageFavorites)
+        val groups = if (kind == HeaderMenu.Directory) {
+            listOf(listOf(ScheduleMenuAction.AddFavorite), listOf(ScheduleMenuAction.ManageFavorites))
         } else {
-            listOf(ScheduleMenuAction.Free, ScheduleMenuAction.Review, ScheduleMenuAction.ImportCourses, ScheduleMenuAction.ImportExams, ScheduleMenuAction.CourseSettings)
+            listOf(
+                listOf(ScheduleMenuAction.Free, ScheduleMenuAction.Review),
+                listOf(ScheduleMenuAction.ImportCourses, ScheduleMenuAction.ImportExams, ScheduleMenuAction.CourseSettings),
+            )
         }
-        val mainHeight = if (displayMenu) rowHeight + viewHeight + 17.dp else rowHeight * entries.size + 15.dp + entries.size.dp
+        val mainHeight = if (displayMenu) rowHeight + viewHeight + 17.dp
+            else rowHeight * groups.sumOf { it.size } + 16.dp + groups.lastIndex.dp
         val subHeight = viewHeight + rowHeight * 2 + 17.dp
         val subTop = rowHeight + 7.dp
         val collapsedHeight = viewHeight + 16.dp
@@ -314,10 +318,12 @@ internal fun ScheduleMenu(
             }
             MenuPanel(layer, Modifier.fillMaxWidth().height(mainHeight), shape, shade, dark) {
                 if (!displayMenu) {
-                    entries.forEachIndexed { index, action ->
+                    groups.forEachIndexed { index, group ->
                         if (index > 0) MenuDivider()
-                        MenuRow(label = action.label, ink = scheme.onSurface, height = rowHeight,
-                            rowModifier = Modifier.fillMaxWidth().press { select(action) })
+                        group.forEach { action ->
+                            MenuRow(label = action.label, ink = scheme.onSurface, height = rowHeight,
+                                rowModifier = Modifier.fillMaxWidth().press { select(action) })
+                        }
                     }
                 } else {
                     val checked = courseView == CourseView.Overview
