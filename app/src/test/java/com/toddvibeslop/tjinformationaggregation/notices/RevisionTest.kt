@@ -218,4 +218,29 @@ class RevisionTest {
         assertTrue(board.tasks.single { it.task.cancelled }.task.title.contains("第二次"))
         assertNotNull(board.tasks.single { !it.task.cancelled }.task.homeworkDue(now))
     }
+
+    @Test fun genericHandInParagraphBelongsToTheSpecificReportEvenWhenShortTitleOmitsHomework() {
+        val details = chat("预习报告要求列出仪器和假设，写好记录表。请按要求完成课前作业。")
+        val delivery = chat("模板已经上传到课程平台，作业上交时间在本周上课之前，请交报告的纸质版。", 136000)
+        val separateTitle = read(details).tasks.single().task.title
+        assertTrue("预习报告" in separateTitle && "作业" !in separateTitle)
+        val board = read(delivery, details)
+        assertEquals(1, board.tasks.size)
+        assertEquals(listOf(details, delivery), board.originals(details))
+        assertEquals(details.taskId(), board.tasks.single().task.id)
+        assertFalse(board.accepts(delivery))
+        val local = board.tasks.single().task.copy(done = true)
+        assertTrue(read(details, delivery, edits = listOf(local)).tasks.single().task.done)
+        val another = delivery.copy(body = "请完成实验报告，提交时间在本周上课前")
+        assertEquals(2, read(details, another).tasks.size)
+    }
+
+    @Test fun laterClocksAndDifferentNumbersRemainIndependentAcrossBatches() {
+        val task = chat("第一次预习报告要求记录实验步骤。请完成作业，截止时间：周三 16:00")
+        for (body in listOf("作业提交时间为周三 20:00", "第二次作业提交时间为周四 16:00")) {
+            val other = chat(body, 65000)
+            assertEquals(2, read(task, other).tasks.size)
+            assertEquals(listOf(task), read(task, other).originals(task))
+        }
+    }
 }

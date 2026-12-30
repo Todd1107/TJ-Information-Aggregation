@@ -16,7 +16,9 @@ internal data class ChatSeries(val rows: List<NoticeEntity>, val combined: Notic
         } else if (!canExtendChat(combined.body, next.body)) return null
         if (hasRevision(next.body) || first.date() != next.date()) return null
         if (hit?.kind != null) {
-            if (hit.kind == HOMEWORK && differentWork(hit.title, next.body)) return null
+            // A display title keeps only one clause. A later clause can call the same
+            // report "作业", which is how a follow-up refers to its submission time.
+            if (hit.kind == HOMEWORK && differentWork(combined.body, next.body)) return null
             val other = next.classify(courses)
             if (other?.kind != null) {
                 if (hit.day != null && other.day != null && other.day != hit.day) return null
