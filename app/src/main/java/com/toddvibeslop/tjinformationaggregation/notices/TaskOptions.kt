@@ -68,14 +68,14 @@ internal fun TaskOptions(item: Todo, row: TaskRow?, change: (Todo) -> Unit, clos
                 if (originals.size > 1 || row.assignment != null) {
                     originals.filter { it.taskId() != item.id && row.children.none { child -> child.id == it.taskId() } }.forEach { n ->
                         var confirm by remember(n.identity) { mutableStateOf(false) }
-                        ActionCard(n.platform(), n.body.take(64), if (confirm) "确认拆出" else "拆为待办", navigate = false) {
-                            if (!confirm) confirm = true else {
-                                val hit = n.classify(subjects.map { it.title })
-                                links.change(Todo(n.taskId(), hit?.title ?: n.body.take(48).ifBlank { n.title },
-                                    hit?.kind ?: item.kind, hit?.day, hit?.time, hit?.end, hit?.place.orEmpty(),
-                                    edited = true, standalone = true))
-                                close()
-                            }
+                        ActionCard(n.platform(), n.body.take(64), "拆为待办", navigate = false) { confirm = true }
+                        if (confirm) GlassPrompt("拆为独立待办？", n.body.take(120), "拆出", { confirm = false }) {
+                            confirm = false
+                            val hit = n.classify(subjects.map { it.title })
+                            links.change(Todo(n.taskId(), hit?.title ?: n.body.take(48).ifBlank { n.title },
+                                hit?.kind ?: item.kind, hit?.day, hit?.time, hit?.end, hit?.place.orEmpty(),
+                                edited = true, standalone = true))
+                            close()
                         }
                     }
                 }

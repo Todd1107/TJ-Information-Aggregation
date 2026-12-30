@@ -33,9 +33,9 @@ internal fun NotificationSettings(
         if (allowed != granted) scope.launch { Reminders.refresh(context, suppressPast = granted) }
         allowed = granted
     }
-    var switches by remember { mutableStateOf(pushSettings(context).all) }
+    var switches by remember { mutableStateOf(pushSettings(context).all.toMap()) }
     DisposableEffect(context) {
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, _ -> switches = prefs.all }
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { prefs, _ -> switches = prefs.all.toMap() }
         pushSettings(context).registerOnSharedPreferenceChangeListener(listener)
         onDispose { pushSettings(context).unregisterOnSharedPreferenceChangeListener(listener) }
     }
@@ -49,7 +49,7 @@ internal fun NotificationSettings(
         AgendaReceiver.enqueue(context)
     }
     var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
-    SecondaryScreen("通知管理", onClose) {
+    SecondaryScreen("通知管理", onClose, covered = page != null) {
         var access by remember { mutableStateOf(hasNotificationAccess(context)) }
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { access = hasNotificationAccess(context) }
         SettingsSection("同步") {

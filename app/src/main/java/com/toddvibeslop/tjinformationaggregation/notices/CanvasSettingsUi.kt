@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.toddvibeslop.tjinformationaggregation.GlassPrompt
 import com.toddvibeslop.tjinformationaggregation.SecondaryScreen
 import com.toddvibeslop.tjinformationaggregation.ChipAction
 import com.toddvibeslop.tjinformationaggregation.HyperChip
@@ -53,23 +54,12 @@ internal fun CanvasSettingsPage(
         }
         val syncing = state.syncing
         if (state.connected) {
-            if (confirmRemove) {
-                Text(
-                    "移除后将删除本机 Canvas 公告、作业、课程缓存和同步状态。课表、考试和其他数据不受影响。",
-                    color = scheme.onSurface,
-                    style = fonts.footnote1,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    HyperChip("取消", click = { confirmRemove = false })
-                    HyperChip("确认移除", action = ChipAction.Destructive, enabled = !syncing) {
-                        confirmRemove = false
-                        onRemoveCredential()
-                    }
-                }
-            } else {
-                HyperChip("移除订阅", action = ChipAction.Destructive, enabled = !syncing) {
-                    confirmRemove = true
-                }
+            HyperChip("移除订阅", action = ChipAction.Destructive, enabled = !syncing) { confirmRemove = true }
+            if (confirmRemove) GlassPrompt("移除订阅？",
+                "移除后将删除本机 Canvas 公告、作业、课程缓存和同步状态。课表、考试和其他数据不受影响。",
+                "确认移除", { confirmRemove = false }, destructive = true, enabled = !syncing) {
+                confirmRemove = false
+                onRemoveCredential()
             }
         }
     }

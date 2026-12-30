@@ -69,7 +69,7 @@ internal data class LocalExport(val name: String, val uri: android.net.Uri)
 // Separate from the inbox DB. Each snapshot is independently encrypted and atomic so adding a
 // message never rewrites the history. Configuration and data use different Keystore aliases.
 internal class GroupCapture(context: Context, private val folder: String = "group_capture") {
-    private val app = context.applicationContext
+    private val app = context.applicationContext as android.app.Application
     private val prefs = app.getSharedPreferences(folder, Context.MODE_PRIVATE)
     private val config = EncryptedFileStore(app, "$folder/groups", "juji_${folder}_config")
     private val lock = Mutex()

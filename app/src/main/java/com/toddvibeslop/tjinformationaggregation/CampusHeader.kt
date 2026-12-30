@@ -37,8 +37,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.More
 import top.yukonga.miuix.kmp.icon.extended.Timer
 import top.yukonga.miuix.kmp.icon.extended.Notes
-import top.yukonga.miuix.kmp.icon.extended.Download
-import top.yukonga.miuix.kmp.icon.extended.FileDownloads
+import androidx.compose.ui.graphics.vector.path
 import top.yukonga.miuix.kmp.icon.extended.Settings
 import top.yukonga.miuix.kmp.icon.extended.AddCircle
 import top.yukonga.miuix.kmp.icon.extended.Edit
@@ -51,11 +50,27 @@ import top.yukonga.miuix.kmp.theme.miuixShape
 internal enum class HeaderMenu { Display, More, Directory }
 internal enum class CourseView { Week, Day, Overview }
 
-internal enum class ScheduleMenuAction(val label: String, val icon: () -> ImageVector) {
+private val importIcon by lazy {
+    ImageVector.Builder("Import", 24.dp, 24.dp, 24f, 24f).apply {
+        path(stroke = SolidColor(Color.Black), strokeLineWidth = 1.7f,
+            strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            moveTo(12f, 2f); verticalLineTo(16f)
+            moveTo(7.8f, 12f); lineTo(12f, 16.2f); lineTo(16.2f, 12f)
+            moveTo(8.5f, 6.5f); horizontalLineTo(6.6f)
+            curveTo(4.7f, 6.5f, 3.8f, 7.7f, 3.8f, 9.5f)
+            verticalLineTo(18.5f); curveTo(3.8f, 20.6f, 5f, 22f, 7f, 22f)
+            horizontalLineTo(17f); curveTo(19f, 22f, 20.2f, 20.6f, 20.2f, 18.5f)
+            verticalLineTo(9.5f); curveTo(20.2f, 7.7f, 19.3f, 6.5f, 17.4f, 6.5f)
+            horizontalLineTo(15.5f)
+        }
+    }.build()
+}
+
+internal enum class ScheduleMenuAction(val label: String, val icon: (() -> ImageVector)? = null) {
     Free("查空闲", { MiuixIcons.Timer }),
     Review("考试复习", { MiuixIcons.Notes }),
-    ImportCourses("导入课程", { MiuixIcons.Download }),
-    ImportExams("导入考试", { MiuixIcons.FileDownloads }),
+    ImportCourses("导入课程"),
+    ImportExams("导入考试"),
     CourseSettings("课程设置", { MiuixIcons.Settings }),
     AddFavorite("添加常用", { MiuixIcons.AddCircle }),
     ManageFavorites("管理常用", { MiuixIcons.Edit }),
@@ -117,7 +132,8 @@ private fun PageTitle(
     }
     val space = extra * (1f - collapsed)
     val inset = if (backdrop == null) Modifier.statusBarsPadding() else Modifier
-    val fadeHeight = if (backdrop != null && scroll != null && scroll.value > 0) 42.dp * collapsed else 0.dp
+    val scrolling by remember(scroll) { derivedStateOf { (scroll?.value ?: 0) > 0 } }
+    val fadeHeight = if (backdrop != null && scrolling) 42.dp * collapsed else 0.dp
     Box(Modifier.fillMaxWidth().then(inset).height(56.dp + space + fadeHeight)) {
         if (backdrop != null && fadeHeight > 0.dp) {
             val surface = scheme.surface
@@ -143,14 +159,18 @@ private fun PageTitle(
             Box(Modifier.matchParentSize().background(scheme.surface))
         }
         val smallScale = fonts.title3.fontSize.value / fonts.title1.fontSize.value
-        val leading = if (onClose == null) 0.dp else (chipHeight + 12.dp) * collapsed
-        Text(title, Modifier.align(Alignment.CenterStart).offset(y = (space - fadeHeight) / 2)
-            .padding(start = 16.dp + leading, end = 16.dp).graphicsLayer {
+        // The title and the back affordance share a row. The fading tail never participates in alignment.
+        Box(Modifier.fillMaxWidth().offset(y = space).height(56.dp)
+            .padding(horizontal = if (onClose == null) 16.dp else 64.dp),
+            contentAlignment = if (onClose == null) Alignment.CenterStart else Alignment.Center) {
+            Text(title, Modifier.graphicsLayer {
                 transformOrigin = TransformOrigin(0f, .5f)
-                scaleX = 1f - (1f - smallScale) * collapsed
+                scaleX = if (onClose == null) 1f - (1f - smallScale) * collapsed else 1f
                 scaleY = scaleX
-            }, style = fonts.title1, fontWeight = FontWeight.Medium, color = scheme.onSurface,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }, style = if (onClose == null) fonts.title1 else fonts.title4,
+                fontWeight = FontWeight.Medium, color = scheme.onSurface,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         if (onClose != null) {
             Box(Modifier.align(Alignment.TopStart).height(56.dp).padding(start = 12.dp),
                 contentAlignment = Alignment.Center) {
@@ -164,14 +184,13 @@ private fun PageTitle(
 
 @Composable
 internal fun SecondaryScreen(
-    title: String, onClose: () -> Unit, horizontal: Dp = 12.dp, compactTitle: Boolean = false,
+    title: String, onClose: () -> Unit, horizontal: Dp = 12.dp, covered: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(onBack = onClose)
-    val compact = compactTitle || windowLayout.rail || with(LocalDensity.current) {
-        LocalWindowInfo.current.containerSize.height.toDp() < 560.dp
+    Box(Modifier.fillMaxSize().behindPage(covered)) {
+        ScrollableScreen(title, true, horizontal, onClose = onClose, content = content)
     }
-    ScrollableScreen(title, compact, horizontal, onClose = onClose, content = content)
 }
 
 @Composable
@@ -228,14 +247,14 @@ private fun MenuDivider() {
 
 @Composable
 private fun MenuRow(
-    label: String, icon: ImageVector, ink: Color, height: Dp,
-    rowModifier: Modifier = Modifier, subtitle: String? = null,
+    label: String, icon: ImageVector?, ink: Color, height: Dp,
+    modifier: Modifier = Modifier, subtitle: String? = null,
     trailing: @Composable () -> Unit = {},
 ) {
-    Row(rowModifier.height(height).padding(horizontal = 20.dp),
+    Row(modifier.height(height).padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = ink)
+        if (icon != null) Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = ink)
         Column(Modifier.weight(1f)) {
             Text(label, style = fonts.body1, color = ink, fontWeight = FontWeight.Medium)
             if (subtitle != null) {
@@ -254,7 +273,7 @@ internal fun ScheduleMenu(
     onClosed: (ScheduleMenuAction?) -> Unit
 ) {
     val displayMenu = kind == HeaderMenu.Display
-    var choosingView by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(false) }
     val dark = isSystemInDarkTheme()
     val density = LocalDensity.current
     val scale = density.fontScale.coerceIn(1f, 1.5f)
@@ -263,7 +282,7 @@ internal fun ScheduleMenu(
     val shape = miuixShape(28.dp)
     val selectedInk = scheme.primary
     var chosen by remember { mutableStateOf<ScheduleMenuAction?>(null) }
-    BackHandler(onBack = { if (!closing) { if (choosingView) choosingView = false else { chosen = null; dismiss() } } })
+    BackHandler(onBack = { if (!closing) { if (expanded) expanded = false else { chosen = null; dismiss() } } })
     val progress = remember { Animatable(0f, visibilityThreshold = .001f) }
     LaunchedEffect(closing) {
         if (closing) {
@@ -281,24 +300,21 @@ internal fun ScheduleMenu(
         .padding(top = top, start = 12.dp, end = inset)) {
         val width = minOf(maxWidth, 184.dp * scale)
         val rowHeight = 48.dp * scale
-        val viewHeight = 68.dp * scale
-        val groups = if (kind == HeaderMenu.Directory) {
-            listOf(listOf(ScheduleMenuAction.AddFavorite), listOf(ScheduleMenuAction.ManageFavorites))
-        } else {
-            listOf(
-                listOf(ScheduleMenuAction.Free, ScheduleMenuAction.Review),
-                listOf(ScheduleMenuAction.ImportCourses, ScheduleMenuAction.ImportExams, ScheduleMenuAction.CourseSettings),
-            )
+        val branchHeight = if (displayMenu) 68.dp * scale else rowHeight
+        val hasBranch = kind != HeaderMenu.Directory
+        val mainHeight = when (kind) {
+            HeaderMenu.Display -> rowHeight + branchHeight + 17.dp
+            HeaderMenu.More -> rowHeight * 4 + 17.dp
+            HeaderMenu.Directory -> rowHeight * 2 + 17.dp
         }
-        val mainHeight = if (displayMenu) rowHeight + viewHeight + 17.dp
-            else rowHeight * groups.sumOf { it.size } + 16.dp + groups.lastIndex.dp
-        val subHeight = viewHeight + rowHeight * 2 + 17.dp
-        val subTop = rowHeight + 7.dp
-        val collapsedHeight = viewHeight + 16.dp
-        val expandedHeight by animateDpAsState(if (choosingView) subHeight else collapsedHeight,
-            Motion.settle(), label = "视图菜单高度")
-        val arrowAngle by animateFloatAsState(if (choosingView) -90f else 0f, Motion.settle(), label = "视图箭头")
-        val height = minOf(maxHeight, if (displayMenu) subTop + subHeight else mainHeight)
+        val subHeight = branchHeight + rowHeight * 2 + 17.dp
+        val subTop = if (displayMenu) rowHeight + 1.dp else rowHeight * 2 + 1.dp
+        val collapsedHeight = branchHeight + 16.dp
+        val expandedHeight by animateDpAsState(if (expanded) subHeight else collapsedHeight,
+            Motion.settle(), label = "子菜单高度")
+        val arrowAngle by animateFloatAsState(if (expanded) -90f else 0f, Motion.settle(), label = "子菜单箭头")
+        val height = minOf(maxHeight, if (hasBranch) subTop + subHeight else mainHeight)
+        val showingBranch = hasBranch && (expanded || expandedHeight > collapsedHeight)
         val center = with(density) { androidx.compose.ui.geometry.Offset(
             (12.dp + maxWidth - width / 2).toPx(), (top + mainHeight / 2).toPx()) }
         val select: (ScheduleMenuAction) -> Unit = {
@@ -315,50 +331,65 @@ internal fun ScheduleMenu(
             scaleY = p + (1f - p) * source.height / mainHeight.toPx().coerceAtLeast(1f)
             transformOrigin = TransformOrigin(.5f, mainHeight.toPx() / (2f * size.height.coerceAtLeast(1f)))
             alpha = Motion.reveal(p, 0f, .45f)
-        }.semantics { paneTitle = if (choosingView) "视图" else if (displayMenu) "显示选项" else "更多" }) {
-            val viewRow: @Composable () -> Unit = {
-                MenuRow(label = "视图", icon = MiuixIcons.Layers, ink = scheme.onSurface, height = viewHeight,
-                    subtitle = when (courseView) {
+        }.semantics { paneTitle = if (expanded && !displayMenu) "导入" else if (expanded) "视图" else if (displayMenu) "显示选项" else "更多" }) {
+            val branchRow: @Composable () -> Unit = {
+                MenuRow(label = if (displayMenu) "视图" else "导入",
+                    icon = if (displayMenu) MiuixIcons.Layers else importIcon, ink = scheme.onSurface, height = branchHeight,
+                    subtitle = if (!displayMenu) null else when (courseView) {
                         CourseView.Overview -> "选择视图"
                         CourseView.Day -> "日视图"
                         CourseView.Week -> "周视图"
                     },
-                    rowModifier = Modifier.fillMaxWidth().press(click = {
-                        if (!closing) choosingView = !choosingView
+                    modifier = Modifier.fillMaxWidth().press(click = {
+                        if (!closing) expanded = !expanded
                     })) {
                     Icon(MiuixIcons.ChevronForward, null, Modifier.size(18.dp)
                         .rotate(arrowAngle), tint = scheme.onSurfaceVariantSummary)
                 }
             }
+            val actionRow: @Composable (ScheduleMenuAction) -> Unit = { action ->
+                MenuRow(action.label, action.icon?.invoke(), scheme.onSurface, rowHeight,
+                    Modifier.fillMaxWidth().press { select(action) })
+            }
             MenuPanel(layer, Modifier.fillMaxWidth().height(mainHeight), shape, shade, dark) {
-                if (!displayMenu) {
-                    groups.forEachIndexed { index, group ->
-                        if (index > 0) MenuDivider()
-                        group.forEach { action ->
-                            MenuRow(label = action.label, icon = action.icon(), ink = scheme.onSurface, height = rowHeight,
-                                rowModifier = Modifier.fillMaxWidth().press { select(action) })
-                        }
-                    }
-                } else {
-                    val checked = courseView == CourseView.Overview
-                    MenuChoice(ScheduleMenuAction.Overview, checked, overviewAvailable,
-                        rowHeight, selectedInk, select)
-                    if (!choosingView && expandedHeight <= collapsedHeight) {
+                when (kind) {
+                    HeaderMenu.Directory -> {
+                        actionRow(ScheduleMenuAction.AddFavorite)
                         MenuDivider()
-                        viewRow()
+                        actionRow(ScheduleMenuAction.ManageFavorites)
+                    }
+                    HeaderMenu.Display -> {
+                        MenuChoice(ScheduleMenuAction.Overview, courseView == CourseView.Overview,
+                            overviewAvailable, rowHeight, selectedInk, select)
+                        MenuDivider()
+                        if (!showingBranch) branchRow()
+                    }
+                    HeaderMenu.More -> {
+                        actionRow(ScheduleMenuAction.Free)
+                        actionRow(ScheduleMenuAction.Review)
+                        MenuDivider()
+                        if (!showingBranch) {
+                            branchRow()
+                            actionRow(ScheduleMenuAction.CourseSettings)
+                        }
                     }
                 }
             }
-            if (displayMenu && (choosingView || expandedHeight > collapsedHeight)) {
-                val panelHeight = expandedHeight.coerceIn(collapsedHeight, subHeight)
-                MenuPanel(layer, Modifier.offset(y = subTop).fillMaxWidth().height(panelHeight),
-                    shape, shade, dark) {
-                    viewRow()
+            if (showingBranch) {
+                val panelHeight = minOf(height, expandedHeight.coerceIn(collapsedHeight, subHeight))
+                MenuPanel(layer, Modifier.offset(y = minOf(subTop, height - panelHeight))
+                    .fillMaxWidth().height(panelHeight), shape, shade, dark) {
+                    branchRow()
                     MenuDivider()
-                    MenuChoice(ScheduleMenuAction.Week, courseView == CourseView.Week, true,
-                        rowHeight, selectedInk, select)
-                    MenuChoice(ScheduleMenuAction.Day, courseView == CourseView.Day, true,
-                        rowHeight, selectedInk, select)
+                    if (displayMenu) {
+                        MenuChoice(ScheduleMenuAction.Week, courseView == CourseView.Week, true,
+                            rowHeight, selectedInk, select)
+                        MenuChoice(ScheduleMenuAction.Day, courseView == CourseView.Day, true,
+                            rowHeight, selectedInk, select)
+                    } else {
+                        actionRow(ScheduleMenuAction.ImportCourses)
+                        actionRow(ScheduleMenuAction.ImportExams)
+                    }
                 }
             }
         }
@@ -390,8 +421,8 @@ private fun MenuChoice(
         checked -> selectedInk
         else -> scheme.onSurface
     }
-    MenuRow(label = action.label, icon = action.icon(), ink = ink, height = height,
-        rowModifier = Modifier.fillMaxWidth()
+    MenuRow(label = action.label, icon = action.icon?.invoke(), ink = ink, height = height,
+        modifier = Modifier.fillMaxWidth()
             .press(enabled = enabled, click = { select(action) })
             .semantics { role = Role.RadioButton; selected = checked }) {
         if (checked) Icon(Icons.Outlined.Check, null, Modifier.size(20.dp), tint = ink)

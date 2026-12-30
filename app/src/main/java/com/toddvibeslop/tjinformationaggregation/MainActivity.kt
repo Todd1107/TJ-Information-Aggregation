@@ -17,6 +17,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.SystemBarStyle
 import androidx.compose.animation.*
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -146,7 +151,7 @@ class MainActivity : ComponentActivity() {
 }
 
 internal enum class Section(val title: String, val icon: () -> ImageVector, val headline: String, val hint: String = "") {
-    Schedule("日程", { Icons.Filled.CalendarMonth }, "还没有日程", "点右上角「更多」导入课程"),
+    Schedule("日程", { Icons.Filled.CalendarMonth }, "还没有日程", "点右上角「更多」选择「导入」"),
     Notices("待办&通知", { Icons.Filled.Notifications }, "暂无通知", "连接 Canvas 后可手动同步课程公告"),
     More("其他", { Icons.Filled.GridView }, "暂无其他功能"),
     Profile("我的", { Icons.Filled.Person }, "学校网页导入"),
@@ -437,6 +442,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                 if (change.id.startsWith("todo:")) todo = board.tasks.firstOrNull { "todo:" + it.task.id == change.id }?.task
                 else editing = change
             }) {
+        PromptHost {
         Box(Modifier.fillMaxSize().background(scheme.background)) {
             val profilePane: @Composable () -> Unit = {
                 SecondaryPage(visible = manageOpen) {
@@ -529,6 +535,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                 },
                 onInitializeNotices = { noticesRequested = true },
                 captureBackdrop = captureBackdrop,
+                covered = !captureBackdrop && importState is ImportState.Idle,
                 onDismissNoticeMessage = { noticesViewModel?.dismissMessage() },
             )
             if (!split) profilePane()
@@ -662,6 +669,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
             }
         }
         }
+        }
     }
 }
 
@@ -672,27 +680,43 @@ private sealed interface ScheduleStartup {
     data class Ready(val display: ScheduleDisplay?) : ScheduleStartup
 }
 
-private fun secondaryEnter() =
-    slideInHorizontally(Motion.settle()) { it / 4 } + fadeIn(Motion.settle())
+private val pageIn = tween<Float>(390, easing = CubicBezierEasing(.24f, .12f, .22f, 1f))
+private val pageOut = tween<Float>(290, easing = CubicBezierEasing(.30f, 0f, .25f, 1f))
 
-private fun secondaryExit() =
-    slideOutHorizontally(Motion.release()) { it / 4 } + fadeOut(Motion.release())
+@Composable
+internal fun Modifier.behindPage(covered: Boolean): Modifier {
+    val depth = animateFloatAsState(if (covered) 1f else 0f, if (covered) pageIn else pageOut, label = "前页退让")
+    return graphicsLayer { translationX = -size.width * .23f * depth.value }
+}
+
+// A full-width opaque sheet with a dimmed parent and a rounded leading edge.
+@Composable
+private fun AnimatedVisibilityScope.PageSurface(content: @Composable () -> Unit) {
+    val progress = transition.animateFloat(transitionSpec = {
+        if (targetState == EnterExitState.Visible) pageIn else pageOut
+    }, label = "页面推进") { if (it == EnterExitState.Visible) 1f else 0f }
+    val corners = RoundedCornerShape(48.dp)
+    Box(Modifier.fillMaxSize().pageInput(transition.targetState == EnterExitState.Visible)
+        .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
+        Box(Modifier.matchParentSize().graphicsLayer { alpha = progress.value * .38f }.background(Color.Black))
+        Box(Modifier.fillMaxSize().graphicsLayer {
+            val t = progress.value
+            translationX = (1f - t) * size.width
+            clip = t < 1f
+            shape = corners
+        }.background(scheme.background)) { content() }
+    }
+}
 
 @Composable
 internal fun <T : Any> SecondaryDestination(page: T?, label: String, content: @Composable (T) -> Unit) {
     AnimatedContent(
         targetState = page,
         contentKey = { it != null },
-        transitionSpec = {
-            val enter = if (targetState != null) secondaryEnter() else EnterTransition.None
-            val exit = if (initialState != null) secondaryExit() else ExitTransition.None
-            (enter togetherWith exit).using(null)
-        },
+        transitionSpec = { (EnterTransition.None togetherWith ExitTransition.None).using(null) },
         label = label,
     ) { item ->
-        if (item != null) Box(Modifier.fillMaxSize().pageInput(transition.targetState == EnterExitState.Visible)) {
-            content(item)
-        }
+        if (item != null) PageSurface { content(item) }
     }
 }
 
@@ -708,8 +732,8 @@ internal fun Modifier.pageInput(active: Boolean): Modifier = if (active) this el
 
 @Composable
 internal fun SecondaryPage(visible: Boolean, content: @Composable () -> Unit) {
-    AnimatedVisibility(visible, enter = secondaryEnter(), exit = secondaryExit()) {
-        Box(Modifier.fillMaxSize().pageInput(transition.targetState == EnterExitState.Visible)) { content() }
+    AnimatedVisibility(visible, enter = EnterTransition.None, exit = ExitTransition.None) {
+        PageSurface(content)
     }
 }
 
@@ -755,6 +779,7 @@ private fun CampusContent(
     onOpenCanvasSettings: () -> Unit,
     onInitializeNotices: () -> Unit,
     captureBackdrop: Boolean,
+    covered: Boolean,
     onDismissNoticeMessage: () -> Unit,
 ) {
     val channel = LocalNoticeActions.current.channel
@@ -799,7 +824,7 @@ private fun CampusContent(
     val compact = rail || with(LocalDensity.current) {
         LocalWindowInfo.current.containerSize.height.toDp() < 560.dp
     }
-    Box(Modifier.fillMaxSize().background(scheme.background).then(
+    Box(Modifier.fillMaxSize().behindPage(covered || tool != null).background(scheme.background).then(
         if (blur.value >= .5f) Modifier.blur(blur) else Modifier)) {
         CampusPager(
             pager, rail,
@@ -816,14 +841,14 @@ private fun CampusContent(
                 Section.Profile -> profilePane
                 else -> null
             }
-            Row(Modifier.fillMaxSize().padding(start = if (rail) 100.dp else 0.dp)) {
+            Row(Modifier.fillMaxSize().padding(start = if (rail) railWidth else 0.dp)) {
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 when (section) {
                     Section.Schedule -> {
                         if (loading) {
                             Spacer(Modifier.fillMaxSize())
                         } else if (display == null) {
-                            Placeholder(Section.Schedule, compact = true, onOpenTimetable, onOpenExam)
+                            Placeholder(Section.Schedule, compact = true)
                         } else {
                             if (courseView == CourseView.Overview) {
                                 ScheduleOverview(display) { selected = it }
@@ -834,7 +859,7 @@ private fun CampusContent(
                     }
                     Section.Notices -> NoticesPage(
                         onSearch = onSearch,
-                        compact = compact,
+                        compact = true,
                         onFilterChange = clearNotice,
                         state = noticesState,
                         onSync = onSyncNotices,
@@ -903,10 +928,15 @@ private fun CampusContent(
         AnimatedVisibility(captureBackdrop && favoriteAction == null,
             modifier = Modifier.align(if (rail) Alignment.CenterStart else Alignment.BottomCenter),
             enter = fadeIn(Motion.settle()), exit = fadeOut(Motion.release())) {
-            Box(if (rail) Modifier.padding(start = 16.dp) else Modifier.padding(
+            Box(if (rail) Modifier.fillMaxHeight().width(railWidth).background(scheme.background) else Modifier.padding(
                 bottom = maxOf(24.dp, WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding())
             )) {
-                CampusDock(layer, pager, !loading)
+                if (rail) {
+                    Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(1.dp)
+                        .background(scheme.onSurface.copy(.09f)))
+                    Box(Modifier.fillMaxSize().systemBarsPadding().padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center) { CampusDock(layer, pager, !loading) }
+                } else CampusDock(layer, pager, !loading)
             }
         }
         if (captureBackdrop) {
@@ -945,7 +975,7 @@ private fun CampusContent(
 }
 
 @Composable
-private fun Placeholder(section: Section, compact: Boolean, importCourses: () -> Unit, importExams: () -> Unit) {
+private fun Placeholder(section: Section, compact: Boolean) {
     val colors = MiuixTheme.colorScheme
     Column(
         Modifier.fillMaxSize().statusBarsPadding().verticalScroll(rememberScrollState()).navigationBarsPadding()
@@ -979,13 +1009,7 @@ private fun Placeholder(section: Section, compact: Boolean, importCourses: () ->
                 fontWeight = FontWeight.Medium,
                 color = colors.onSurface,
             )
-            if (windowLayout.tablet) {
-                Spacer(Modifier.height(18.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    HyperChip("导入课程", action = ChipAction.Primary, click = importCourses)
-                    HyperChip("导入考试", click = importExams)
-                }
-            } else if (section.hint.isNotBlank()) {
+            if (section.hint.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
                     section.hint,

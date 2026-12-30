@@ -6,13 +6,13 @@
         android:adjustViewBounds="true" android:scaleType="fitXY" android:src="@drawable/widget_square"
         android:importantForAccessibility="no" />
     <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:layout_alignLeft="@id/widget_square" android:layout_alignRight="@id/widget_square"
+        android:layout_alignStart="@id/widget_square" android:layout_alignEnd="@id/widget_square"
         android:layout_alignTop="@id/widget_square" android:layout_alignBottom="@id/widget_square"
         android:orientation="vertical" android:paddingHorizontal="12dp" android:paddingVertical="10dp">
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
             android:orientation="horizontal" android:layout_marginBottom="4dp" android:gravity="center_vertical">
             <TextView android:id="@+id/widget_heading" android:layout_width="0dp" android:layout_weight="1"
-                android:layout_height="wrap_content" android:text="下一节课" android:textColor="@color/widget_ink"
+                android:layout_height="wrap_content" android:text="@string/widget_next" android:textColor="@color/widget_ink"
                 android:textSize="13sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" />
             <TextView android:id="@+id/widget_date" android:layout_width="wrap_content" android:layout_height="wrap_content"
                 android:textColor="@color/widget_blue" android:textSize="12sp" android:maxLines="1" android:includeFontPadding="false" />

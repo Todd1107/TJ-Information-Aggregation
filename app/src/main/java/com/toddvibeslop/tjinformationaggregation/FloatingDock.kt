@@ -32,6 +32,8 @@ import top.yukonga.miuix.kmp.basic.Text
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+internal val railWidth = 92.dp
+
 internal fun dockEasing(distance: Float, velocity: Float, durationMs: Int): Easing {
     if (velocity * distance <= 0f) return FastOutSlowInEasing
     // Initial Bézier slope in normalized time. Keep both control points inside the unit square.
@@ -114,13 +116,13 @@ internal fun CampusDock(layer: GraphicsLayer, pager: PagerState, ready: Boolean)
     val layout = windowLayout
     val vertical = layout.rail
     val bounds = when (layout) {
-        WindowLayout.Expanded -> Modifier.width(68.dp).height(304.dp)
+        WindowLayout.Expanded -> Modifier.fillMaxWidth().height(360.dp)
         WindowLayout.Medium -> Modifier.width(408.dp)
         WindowLayout.Compact -> Modifier.fillMaxWidth(.87f)
     }
     Box(bounds, contentAlignment = Alignment.Center) {
         Box(if (layout == WindowLayout.Compact) Modifier.widthIn(max = 328.dp) else Modifier) {
-            Box(Modifier.fillMaxWidth().floatingSurface().selectableGroup()
+            Box(Modifier.fillMaxWidth().then(if (vertical) Modifier else Modifier.floatingSurface()).selectableGroup()
                 .pointerInput(vertical) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
@@ -162,28 +164,25 @@ internal fun CampusDock(layer: GraphicsLayer, pager: PagerState, ready: Boolean)
                         }
                     }
                 }) {
-                if (vertical) Box(Modifier.matchParentSize().background(scheme.surfaceContainer))
-                else if (ready) Frost(layer, Modifier.matchParentSize())
-                else Box(Modifier.matchParentSize().background(scheme.surfaceVariant.copy(alpha = .70f)))
+                if (!vertical && ready) Frost(layer, Modifier.matchParentSize())
+                else if (!vertical) Box(Modifier.matchParentSize().background(scheme.surfaceVariant.copy(alpha = .70f)))
                 val shade = scheme.onSurface
                 // One shared highlight. It compresses under the finger and follows the pager on page swipes.
-                Box(Modifier.matchParentSize()) {
+                if (!vertical) Box(Modifier.matchParentSize()) {
                     val part = 1f / Section.entries.size
-                    val pill = if (vertical) Modifier.fillMaxHeight(part).fillMaxWidth()
-                        else Modifier.fillMaxWidth(part).fillMaxHeight()
+                    val pill = Modifier.fillMaxWidth(part).fillMaxHeight()
                     Box(pill.padding(3.dp)
                         .graphicsLayer {
                             val inset = 3.dp.toPx()
                             val p = pressure.coerceIn(0f, 1f)
-                            val length = if (vertical) size.height else size.width
+                            val length = size.width
                             val stretch = minOf(inset, length * .045f) * p
                             val x = travel()
                             val offset = x * (length + inset * 2) + (1 - 2 * x / Section.entries.lastIndex) * stretch
                             val elongation = 1f + 2 * stretch / length.coerceAtLeast(1f)
-                            translationX = if (vertical) 0f else offset
-                            translationY = if (vertical) offset else 0f
-                            scaleX = if (vertical) 1f - .065f * p else elongation
-                            scaleY = if (vertical) elongation else 1f - .065f * p
+                            translationX = offset
+                            scaleX = elongation
+                            scaleY = 1f - .065f * p
                             alpha = (if (dark) .15f else .065f) + .09f * p
                         }.background(shade, CircleShape))
                 }
@@ -200,13 +199,19 @@ internal fun CampusDock(layer: GraphicsLayer, pager: PagerState, ready: Boolean)
                                 scaleX = 1f - .045f * p
                                 scaleY = scaleX
                             }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                            Box {
+                            Box(if (vertical) Modifier.size(58.dp, 38.dp) else Modifier,
+                                contentAlignment = Alignment.Center) {
+                                if (vertical) Box(Modifier.matchParentSize().graphicsLayer {
+                                    val distance = abs(i - travel())
+                                    alpha = (1f - distance).coerceIn(0f, 1f) * (if (dark) .16f else .08f)
+                                }.background(shade, CircleShape))
                                 DockIcon(section, shade)
                                 if (section == Section.Profile && androidx.lifecycle.viewmodel.compose.viewModel<UpdateMonitor>().unread) {
                                     Box(Modifier.align(Alignment.TopEnd).offset(x = 3.dp).size(7.dp)
                                         .background(scheme.primary, CircleShape).semantics { contentDescription = "有新版本" })
                                 }
                             }
+                            if (vertical) Spacer(Modifier.height(4.dp))
                             Text(section.title, style = fonts.footnote2, color = shade, fontWeight = FontWeight.Medium,
                                 maxLines = 1, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
                                     minFontSize = fonts.footnote2.fontSize * .8f, maxFontSize = fonts.footnote2.fontSize))

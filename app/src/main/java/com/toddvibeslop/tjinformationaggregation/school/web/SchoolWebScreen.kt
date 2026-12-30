@@ -254,7 +254,7 @@ internal fun SchoolWebScreen(
         if (webView.canGoBack()) webView.goBack() else close()
     }
 
-    val automatic = if (site == null || one) SchoolAutoLogin(webView, loginRetry, currentUrl) else ""
+    val automatic = if (site == null || one) schoolAutoLogin(webView, loginRetry, currentUrl) else ""
     val atLogin = com.toddvibeslop.tjinformationaggregation.notices.isSchoolIdentityPage(currentUrl)
 
     LaunchedEffect(pageGeneration) {

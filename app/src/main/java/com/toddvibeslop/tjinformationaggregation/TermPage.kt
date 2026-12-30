@@ -166,9 +166,12 @@ private fun BrowseArchive(term: Term, current: Boolean, busy: Boolean, message: 
         Text(term.name, color = scheme.onSurface, style = fonts.title3)
         Text(archive?.let { "最近归档 " + formatNoticeTime(it.saved) } ?: "日程已保留，通知和作业尚未归档",
             color = scheme.onSurfaceVariantSummary, style = fonts.body2)
-        if (!current) HyperChip(if (confirm) "确认归档当前学期并切换" else "切换到此学期",
-            Modifier.fillMaxWidth(), ChipAction.Primary, enabled = !busy) {
-            if (confirm) select() else confirm = true
+        if (!current) HyperChip("切换到此学期", Modifier.fillMaxWidth(), ChipAction.Primary,
+            enabled = !busy) { confirm = true }
+        if (confirm) GlassPrompt("切换学期？", "归档当前学期并切换至${term.name}。", "切换",
+            { confirm = false }, enabled = !busy) {
+            confirm = false
+            select()
         }
         if (message.isNotBlank()) Text(message, color = scheme.onSurfaceVariantSummary)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

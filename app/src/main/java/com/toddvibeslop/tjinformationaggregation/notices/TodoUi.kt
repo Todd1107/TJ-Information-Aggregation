@@ -16,7 +16,6 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
 import com.toddvibeslop.tjinformationaggregation.*
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -37,22 +36,9 @@ internal fun CompletionDialog(row: TaskRow, dismiss: () -> Unit, confirm: () -> 
         task.schedule() != null -> "完成后将从日程中移除，并停止提醒。"
         else -> null
     }
-    Dialog(onDismissRequest = dismiss) {
-        Column(Modifier.widthIn(max = 380.dp).fillMaxWidth()
-            .background(scheme.background, RoundedCornerShape(28.dp))
-            .verticalScroll(rememberScrollState()).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("标记为完成？", style = fonts.title2, fontWeight = FontWeight.Medium,
-                color = scheme.onSurface, modifier = Modifier.semantics { heading() })
-            Text(task.title, style = fonts.body1, color = scheme.onSurface,
-                maxLines = 4, overflow = TextOverflow.Ellipsis)
-            if (hint != null) Text(hint, style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
-            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                HyperChip("取消", Modifier.weight(1f), click = dismiss)
-                HyperChip("完成", Modifier.weight(1f), ChipAction.Primary, click = confirm)
-            }
-        }
-    }
+    GlassPrompt("标记为完成？", task.title, "完成", dismiss, detail = {
+        if (hint != null) Text(hint, style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
+    }, confirm = confirm)
 }
 
 @Composable
@@ -221,10 +207,12 @@ internal fun EditTodo(initial: Todo, close: () -> Unit, save: (Todo?) -> Unit) {
         if (row != null && (row.notices.isNotEmpty() || row.assignment != null)) Evidence(row)
         if (existing && row.assignment == null) {
             var confirm by remember { mutableStateOf(false) }
-            HyperChip(if (confirm) "确认移除" else if (item.local) "删除待办" else "移出待办，保留原通知",
-                Modifier.fillMaxWidth(), ChipAction.Destructive) {
-                if (confirm) save(if (item.local) null else item.copy(dismissed = true))
-                else confirm = true
+            val label = if (item.local) "删除待办" else "移出待办"
+            HyperChip(label, Modifier.fillMaxWidth(), ChipAction.Destructive) { confirm = true }
+            if (confirm) GlassPrompt("$label？", if (item.local) item.title else "保留原通知，停止待办提醒。",
+                label, { confirm = false }, destructive = true) {
+                confirm = false
+                save(if (item.local) null else item.copy(dismissed = true))
             }
         }
     }

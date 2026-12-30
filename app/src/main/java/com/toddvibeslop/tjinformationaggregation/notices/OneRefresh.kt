@@ -131,7 +131,7 @@ internal fun OneRefresh(actions: NoticeActions) {
             }
         }
     }
-    val login by rememberUpdatedState(SchoolAutoLogin(web, navigation = page))
+    val login by rememberUpdatedState(schoolAutoLogin(web, navigation = page))
     val show = state.present
     if (show) {
         ProtectSchoolWindow()

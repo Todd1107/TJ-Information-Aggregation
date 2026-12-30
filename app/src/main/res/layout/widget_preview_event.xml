@@ -3,8 +3,8 @@
     android:gravity="center_vertical" android:paddingHorizontal="8dp" android:paddingVertical="6dp">
     <ImageView android:layout_width="4dp" android:layout_height="28dp" android:src="@drawable/widget_rail"
         android:tint="#19B598" android:scaleType="fitXY" android:importantForAccessibility="no" />
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="个人日程"
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/widget_personal"
         android:layout_marginStart="10dp" android:textColor="@color/widget_ink" android:textSize="14sp" android:textStyle="bold" />
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="时间与地点"
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/widget_when_where"
         android:layout_marginStart="12dp" android:textColor="@color/widget_muted" android:textSize="12sp" />
 </LinearLayout>

@@ -137,16 +137,18 @@ internal fun DeveloperCapturePage(close: () -> Unit) {
             if (state.failed) Text("部分记录写入失败，请检查存储空间", Modifier.padding(16.dp), color = scheme.onSurface)
             if (message.isNotEmpty()) Text(message, Modifier.padding(16.dp), color = scheme.primary, style = fonts.body2)
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                HyperChip(if (confirm == "export") "确认导出明文" else "导出 JSON",
-                    Modifier.weight(1f), ChipAction.Primary, enabled = !busy && state.count > 0) {
-                    if (confirm != "export") confirm = "export"
-                    else runAction { message = "已导出至 Download/JuJi/" + archive.export().name }
-                }
-                HyperChip(if (confirm == "clear") "确认清空" else "清空记录",
-                    Modifier.weight(1f), ChipAction.Destructive, enabled = !busy && !state.enabled && state.count > 0) {
-                    if (confirm != "clear") confirm = "clear"
-                    else runAction { archive.clear(); message = "本机记录已清空" }
-                }
+                HyperChip("导出 JSON", Modifier.weight(1f), ChipAction.Primary,
+                    enabled = !busy && state.count > 0) { confirm = "export" }
+                HyperChip("清空记录", Modifier.weight(1f), ChipAction.Destructive,
+                    enabled = !busy && !state.enabled && state.count > 0) { confirm = "clear" }
+            }
+            if (confirm == "export") GlassPrompt("导出明文？", "原始消息将以明文保存在本机 Download/JuJi 文件夹。",
+                "导出", { confirm = "" }, enabled = !busy) {
+                runAction { message = "已导出至 Download/JuJi/" + archive.export().name }
+            }
+            if (confirm == "clear") GlassPrompt("清空记录？", "将删除应用内的采集记录，已导出的文件不受影响。",
+                "清空", { confirm = "" }, destructive = true, enabled = !busy && !state.enabled) {
+                runAction { archive.clear(); message = "本机记录已清空" }
             }
         }
     }

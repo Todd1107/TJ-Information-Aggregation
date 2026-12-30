@@ -90,12 +90,9 @@ internal fun MessageControls(manager: MessageSelection, current: List<NoticeEnti
         }
     }
     if (confirm && unread.isNotEmpty() && chosen.isEmpty()) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HyperChip("确认本栏 ${unread.size} 条", action = ChipAction.Primary) {
-                    actions.onChange(unread, "已读")
-                    confirm = false
-                }
-                HyperChip("取消") { confirm = false }
+        GlassPrompt("全部标为已读？", "本栏共 ${unread.size} 条未读通知。", "标为已读", { confirm = false }) {
+            actions.onChange(unread, "已读")
+            confirm = false
         }
     }
 }

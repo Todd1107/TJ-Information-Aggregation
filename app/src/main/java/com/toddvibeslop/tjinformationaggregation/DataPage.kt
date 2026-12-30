@@ -130,23 +130,29 @@ internal fun DataPage(owner: String, dots: Boolean, toggle: (Boolean) -> Unit, c
                     Modifier.padding(16.dp), color = scheme.onSurface)
                 WindowDropdown(listOf("合并，已有记录优先", "覆盖备份所含学期与设置"), mode, "恢复方式") { mode = it }
             }
+            fun restore() {
+                val replace = mode == 1
+                busy = true
+                scope.launch {
+                    try {
+                        withContext(NonCancellable + Dispatchers.IO) { app.restore(owner, data, replace) }
+                        context.startActivity(Intent(context, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                    } catch (_: Exception) { status = "恢复失败，请检查学期设置和存储空间" }
+                    finally { busy = false }
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HyperChip("取消", Modifier.weight(1f), enabled = !busy) { preview = null }
-                HyperChip(if (busy) "恢复中" else if (confirm) "确认覆盖" else "恢复", Modifier.weight(1f),
+                HyperChip(if (busy) "恢复中" else "恢复", Modifier.weight(1f),
                     if (mode == 1) ChipAction.Destructive else ChipAction.Primary, enabled = !busy) {
-                    if (mode == 1 && !confirm) confirm = true else {
-                        val replace = mode == 1
-                        busy = true
-                        scope.launch {
-                            try {
-                                withContext(NonCancellable + Dispatchers.IO) { app.restore(owner, data, replace) }
-                                context.startActivity(Intent(context, MainActivity::class.java)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
-                            } catch (_: Exception) { status = "恢复失败，请检查学期设置和存储空间" }
-                            finally { busy = false }
-                        }
-                    }
+                    if (mode == 1) confirm = true else restore()
                 }
+            }
+            if (confirm) GlassPrompt("覆盖本机数据？", "备份所含学期与设置将替换本机对应记录。",
+                "确认覆盖", { confirm = false }, destructive = true, enabled = !busy) {
+                confirm = false
+                restore()
             }
         }
         SettingsSection("日程") { SuperSwitch(dots, toggle, "标记作业截止日") }
@@ -207,18 +213,18 @@ private fun CacheActions() {
         groups.forEach { (label, info) ->
             val (files, size) = info
             ActionCard(label, Formatter.formatFileSize(app, size),
-                if (confirm == label) "确认清除" else if (size == 0L) "无缓存" else "清除", navigate = false) {
-                if (size > 0) {
-                    if (confirm != label) confirm = label else {
-                        confirm = null
-                        scope.launch {
-                            withContext(Dispatchers.IO) {
-                                if (label == "开发者采集记录") GroupCapture.get(app).clear()
-                                else files.filter { it.isFile }.forEach { it.delete() }
-                            }
-                            revision++
-                        }
+                if (size == 0L) "无缓存" else "清除", navigate = false) {
+                if (size > 0) confirm = label
+            }
+            if (confirm == label) GlassPrompt("清除$label？", "清除后将无法恢复。", "清除",
+                { confirm = null }, destructive = true) {
+                confirm = null
+                scope.launch {
+                    withContext(Dispatchers.IO) {
+                        if (label == "开发者采集记录") GroupCapture.get(app).clear()
+                        else files.filter { it.isFile }.forEach { it.delete() }
                     }
+                    revision++
                 }
             }
         }

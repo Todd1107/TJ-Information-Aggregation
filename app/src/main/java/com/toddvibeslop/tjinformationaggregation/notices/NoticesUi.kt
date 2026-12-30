@@ -544,7 +544,7 @@ internal fun AssignmentDetailPage(
             delay(15_000)
         }
     }
-    SecondaryScreen("作业详情", onClose, horizontal = 16.dp, compactTitle = true) {
+    SecondaryScreen("作业详情", onClose, horizontal = 16.dp) {
         val row = LocalTasks.current.inbox.byAssignment[assignment.accountKey to assignment.remoteId]
         val due = assignment.dueAtEpochMs
         val originalDeadline = due?.let {
@@ -608,7 +608,7 @@ internal fun NoticeDetailPage(
     var openFailed by remember { mutableStateOf(false) }
     val row = if (school) null else LocalTasks.current.inbox.byNotice[notice.identity]
     val title = if (row != null) "待办详情" else if (device) "通知详情" else "公告详情"
-    SecondaryScreen(title, onClose, horizontal = 16.dp, compactTitle = true) {
+    SecondaryScreen(title, onClose, horizontal = 16.dp) {
         val date = formatNoticeTime(notice.postedAtEpochMs)
         val source = listOfNotNull(if (device || school) notice.courseName else "Canvas · " + notice.courseName,
             notice.author, if (school) date.substringBefore(" ") else date).filter(String::isNotBlank).joinToString(" · ")

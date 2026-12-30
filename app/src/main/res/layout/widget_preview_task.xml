@@ -3,8 +3,8 @@
     android:gravity="center_vertical" android:paddingHorizontal="8dp" android:paddingVertical="6dp">
     <ImageView android:layout_width="4dp" android:layout_height="28dp" android:src="@drawable/widget_rail"
         android:tint="#FF7159" android:scaleType="fitXY" android:importantForAccessibility="no" />
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="作业名称"
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/widget_task"
         android:layout_marginStart="10dp" android:textColor="@color/widget_ink" android:textSize="14sp" android:textStyle="bold" />
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="课程与截止时间"
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/widget_deadline"
         android:layout_marginStart="12dp" android:textColor="@color/widget_muted" android:textSize="12sp" />
 </LinearLayout>

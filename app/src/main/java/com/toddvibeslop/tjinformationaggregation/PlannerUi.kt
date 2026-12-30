@@ -193,8 +193,13 @@ internal fun EditPlan(base: ScheduleDisplay, initial: Change, close: () -> Unit,
             Modifier.fillMaxWidth(), ChipAction.Primary, enabled = issue == null) { save(rest + pending) }
         if (existing) {
             var confirm by remember(mode, item) { mutableStateOf(false) }
-            HyperChip(if (confirm) "确认移除这条记录" else if (series && mode == 2) "删除整个系列" else if (personal) "删除日程" else "撤销调整",
-                Modifier.fillMaxWidth(), ChipAction.Destructive) { if (confirm) save(rest) else confirm = true }
+            val label = if (series && mode == 2) "删除整个系列" else if (personal) "删除日程" else "撤销调整"
+            HyperChip(label, Modifier.fillMaxWidth(), ChipAction.Destructive) { confirm = true }
+            if (confirm) GlassPrompt("$label？", if (series && mode == 2) "系列中的所有日程都将移除。" else item.date,
+                label, { confirm = false }, destructive = true) {
+                confirm = false
+                save(rest)
+            }
         }
     }
 }

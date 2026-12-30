@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.toddvibeslop.tjinformationaggregation.GlassPrompt
 import com.toddvibeslop.tjinformationaggregation.HyperChip
 import com.toddvibeslop.tjinformationaggregation.fonts
 import com.toddvibeslop.tjinformationaggregation.scheme
@@ -79,7 +80,7 @@ internal fun CanvasSubscriptionsPage(onClose: () -> Unit, onSubscribe: (CanvasFe
             loadUrl("${CanvasUrlPolicy.ORIGIN}/calendar")
         }
     }
-    com.toddvibeslop.tjinformationaggregation.school.web.SchoolAutoLogin(web, navigation = page)
+    com.toddvibeslop.tjinformationaggregation.school.web.schoolAutoLogin(web, navigation = page)
     LaunchedEffect(finishedPage) {
         if (finishedPage > 0) withContext(Dispatchers.IO) { CookieManager.getInstance().flush() }
     }
@@ -169,8 +170,11 @@ internal fun CanvasSubscriptionsPage(onClose: () -> Unit, onSubscribe: (CanvasFe
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(status, Modifier.weight(1f), style = fonts.footnote1, color = scheme.onSurface)
             if (preview != null) {
-                HyperChip("确认同步", action = ChipAction.Primary) { preview?.let(onSubscribe) }
-                HyperChip("取消") { preview = null; status = "已取消" }
+                GlassPrompt("同步 Canvas 订阅？", status, "确认同步",
+                    { preview = null; status = "已取消" }) {
+                    preview?.let(onSubscribe)
+                    preview = null
+                }
             } else {
             HyperChip("订阅并同步", action = ChipAction.Primary, enabled = !checking && !scanning) {
                 val uri = Uri.parse(web.url.orEmpty())

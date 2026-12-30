@@ -4,7 +4,7 @@
 
 聚·济把同济大学的课表、考试、作业和校园消息放在一起，支持 Android 10 及以上的手机和平板。
 
-[下载 alpha-0.10.1 安装包](https://github.com/Todd1107/TJ-Information-Aggregation/releases/download/alpha-0.10.1/JuJi-alpha-0.10.1.apk) · [更新记录](https://github.com/Todd1107/TJ-Information-Aggregation/releases)
+[下载 alpha-0.10.2 安装包](https://github.com/Todd1107/TJ-Information-Aggregation/releases/download/alpha-0.10.2/JuJi-alpha-0.10.2.apk) · [更新记录](https://github.com/Todd1107/TJ-Information-Aggregation/releases)
 
 ## 日常使用
 
@@ -14,7 +14,7 @@
 - **校园入口**　收藏教务系统、邮箱和图书馆等常用网站，校内网页可复用统一认证。
 - **桌面小组件**　查看下一项安排、今日安排、近期待办、一周日程或综合信息，分别设置配色、透明度和字号。
 
-首次使用可从「日程 → 更多」导入课表，在「我的 → 学校信息管理」连接 Canvas。应用默认每天在前台检查一次 GitHub 更新，下载和安装由你确认。可在「我的 → 检查更新」关闭自动检查。
+首次使用可从「日程 → 更多 → 导入」选择课程或考试，在「我的 → 学校信息管理」连接 Canvas。应用默认每天在前台检查一次 GitHub 更新，下载和安装由你确认。可在「我的 → 检查更新」关闭自动检查。
 
 ## 数据与隐私
 

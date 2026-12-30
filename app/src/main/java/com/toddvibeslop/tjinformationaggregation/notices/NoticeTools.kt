@@ -189,7 +189,7 @@ internal fun SearchPage(notices: List<NoticeEntity>, assignments: List<Assignmen
             picking = null
         }
     }
-    SecondaryScreen("全局搜索", close, compactTitle = true) {
+    SecondaryScreen("全局搜索", close) {
         Row(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(22.dp)).padding(16.dp)) {
             BasicTextField(query, { query = it.take(120) }, Modifier.weight(1f).focusRequester(input),
                 textStyle = fonts.body1.copy(color = scheme.onSurface), cursorBrush = SolidColor(scheme.primary),

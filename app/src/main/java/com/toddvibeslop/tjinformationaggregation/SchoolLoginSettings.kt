@@ -41,6 +41,18 @@ internal fun SchoolLoginSettings(onLogin: () -> Unit) {
             editing = true
         }
     }
+    var deleting by remember { mutableStateOf(false) }
+    if (deleting) GlassPrompt("删除自动登录信息？", "移除本机保存的统一认证账号和密码。", "删除",
+        { deleting = false }, destructive = true, enabled = !busy) {
+        deleting = false
+        busy = true
+        scope.launch {
+            failed = runCatching { store.clear() }.isFailure
+            busy = false
+            if (!failed) saved = false
+            editing = failed
+        }
+    }
     if (!editing) return
     Dialog(
         onDismissRequest = { if (!busy) editing = false },
@@ -82,15 +94,9 @@ internal fun SchoolLoginSettings(onLogin: () -> Unit) {
                 }
             }
             if (saved && store.exists()) HyperChip("删除已保存的账号和密码", action = ChipAction.Destructive, enabled = !busy) {
-                busy = true
-                scope.launch {
-                    failed = runCatching { store.clear() }.isFailure
-                    busy = false
-                    if (!failed) {
-                        saved = false
-                        editing = false
-                    }
-                }
+                // Dispose the secure input window before displaying the non-sensitive confirmation.
+                editing = false
+                deleting = true
             }
         }
     }

@@ -118,7 +118,7 @@ private suspend fun WebView.checkLoginForm(payload: String = "null"): String =
     }
 
 @Composable
-internal fun SchoolAutoLogin(web: WebView, retry: Int = 0, navigation: Any? = null): String {
+internal fun schoolAutoLogin(web: WebView, retry: Int = 0, navigation: Any? = null): String {
     var status by remember(web) { mutableStateOf("") }
     var attempted by remember(web, retry) { mutableStateOf(false) }
     LaunchedEffect(web, retry, navigation) {

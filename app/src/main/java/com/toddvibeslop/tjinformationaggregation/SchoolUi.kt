@@ -100,18 +100,13 @@ internal fun SchoolManagementPage(
             confirmSwitch = false
         }
         if (accountExpanded) {
-            if (confirmSwitch) {
-                InfoCard("要切换网页账户吗？", "将清除自动登录账号、密码和校内网页会话（含 Canvas）。原课表和考试仍保留。")
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    HyperChip("取消") { confirmSwitch = false }
-                    HyperChip("确认切换", action = ChipAction.Destructive) {
-                        confirmSwitch = false
-                        accountExpanded = false
-                        onSwitchAccount()
-                    }
-                }
-            } else {
-                HyperChip("切换网页账户") { confirmSwitch = true }
+            HyperChip("切换网页账户") { confirmSwitch = true }
+            if (confirmSwitch) GlassPrompt("切换网页账户？",
+                "将清除自动登录账号、密码和校内网页会话（含 Canvas）。原课表和考试仍保留。",
+                "确认切换", { confirmSwitch = false }, destructive = true) {
+                confirmSwitch = false
+                accountExpanded = false
+                onSwitchAccount()
             }
         }
     }
@@ -136,9 +131,9 @@ internal fun SettingsSection(label: String, content: @Composable ColumnScope.() 
 }
 
 @Composable
-internal fun DisclosureArrow(expanded: Boolean, modifier: Modifier = Modifier.size(18.dp)) {
+internal fun DisclosureArrow(expanded: Boolean, modifier: Modifier = Modifier) {
     val angle = animateFloatAsState(if (expanded) -90f else 90f, Motion.paging, label = "展开收起")
-    Icon(MiuixIcons.ChevronForward, null, modifier.graphicsLayer { rotationZ = angle.value },
+    Icon(MiuixIcons.ChevronForward, null, modifier.size(18.dp).graphicsLayer { rotationZ = angle.value },
         tint = scheme.onSurfaceVariantSummary)
 }
 
@@ -179,26 +174,17 @@ internal fun ImportPreviewOverlay(
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    BackHandler(onBack = onCancel)
-    Box(
-        Modifier.fillMaxSize().background(scheme.background).statusBarsPadding().navigationBarsPadding()
-            .clickable(interactionSource = null, indication = null, onClick = {}),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            Modifier.widthIn(max = 560.dp).fillMaxWidth().verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Text("确认导入", color = scheme.onSurface, style = fonts.title1, fontWeight = FontWeight.Medium)
-            Text(
-                when (pending) {
-                    is PendingImport.Timetable -> "${pending.snapshot.term.name} · 课表"
-                    is PendingImport.Exam -> "${pending.snapshot.term.name} · 考试"
-                },
-                color = scheme.onSurfaceVariantSummary,
-                style = fonts.body2,
-            )
+    val removesEntries = when (pending) {
+        is PendingImport.Timetable -> pending.comparison.removedCourses.isNotEmpty() ||
+            pending.comparison.removedMeetings > 0
+        is PendingImport.Exam -> pending.comparison.removed > 0
+    }
+    val label = when (pending) {
+        is PendingImport.Timetable -> "${pending.snapshot.term.name} · 课表"
+        is PendingImport.Exam -> "${pending.snapshot.term.name} · 考试"
+    }
+    GlassPrompt("确认导入", label, "确认导入", onCancel, destructive = removesEntries,
+        detail = {
             Column(
                 Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(24.dp))
                     .padding(horizontal = 20.dp, vertical = 16.dp),
@@ -234,24 +220,7 @@ internal fun ImportPreviewOverlay(
                 color = scheme.onSurfaceVariantSummary,
                 style = fonts.footnote1,
             )
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
-            ) {
-                HyperChip("取消", click = onCancel)
-                val removesEntries = when (pending) {
-                    is PendingImport.Timetable -> pending.comparison.removedCourses.isNotEmpty() ||
-                        pending.comparison.removedMeetings > 0
-                    is PendingImport.Exam -> pending.comparison.removed > 0
-                }
-                HyperChip(
-                    "确认导入",
-                    action = if (removesEntries) ChipAction.Destructive else ChipAction.Primary,
-                    click = onConfirm,
-                )
-            }
-        }
-    }
+        }, confirm = onConfirm)
 }
 
 @Composable
@@ -270,33 +239,8 @@ internal fun ImportResultOverlay(state: ImportState, onDismiss: () -> Unit) {
         else -> return
     }
     val success = state is ImportState.Completed
-    BackHandler(onBack = onDismiss)
-    Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = .25f)).systemBarsPadding()
-            .clickable(interactionSource = null, indication = null, onClick = {}),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            Modifier.fillMaxWidth().widthIn(max = 480.dp).padding(horizontal = 24.dp)
-                .background(scheme.surfaceContainer, RoundedCornerShape(24.dp)).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                if (success) "导入完成" else "导入未完成",
-                color = scheme.onSurface,
-                style = fonts.title2,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                message,
-                color = scheme.onSurfaceVariantSummary,
-                style = fonts.body2,
-                textAlign = TextAlign.Center,
-            )
-            HyperChip("知道了", action = ChipAction.Primary, click = onDismiss)
-        }
-    }
+    GlassPrompt(if (success) "导入完成" else "导入未完成", message, "知道了",
+        onDismiss, single = true, confirm = onDismiss)
 }
 
 @Composable
