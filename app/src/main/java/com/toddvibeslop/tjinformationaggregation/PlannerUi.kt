@@ -46,13 +46,14 @@ internal fun PlanSettings() {
     SettingsSection("本学期安排") {
         ActionCard("节假日调课", "整日补课、调休或连续放假") { open(Change(ChangeKind.Transfer, today.toString())) }
     }
-    if (plan.changes.isNotEmpty()) SettingsSection("日程与调课记录") {
-        plan.changes.sortedBy { it.target }.forEach { item ->
+    val records = plan.changes.filterNot { it.id.startsWith("todo:") }
+    if (records.isNotEmpty()) SettingsSection("日程与调课记录") {
+        records.sortedBy { it.target }.forEach { item ->
             val detail = if (item.kind == ChangeKind.Personal) {
                 item.date + " · " + (item.startTime ?: plan.periods[item.first-1].first) + " – " +
                     (item.endTime ?: plan.periods[item.last-1].second)
             } else item.dates
-            ActionCard(item.summary, detail, "管理") { open(item) }
+            ActionCard(item.summary, detail + if (item.intervalDays > 0) " · ${item.frequency}" else "") { open(item) }
         }
     }
 }
@@ -60,7 +61,7 @@ internal fun PlanSettings() {
 @Composable
 internal fun InputRow(label: String, value: String, hint: String = "", update: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(16.dp)) {
-        Text(label, Modifier.width(66.dp), color = scheme.onSurfaceVariantSummary)
+        Text(label, Modifier.width(82.dp), color = scheme.onSurfaceVariantSummary)
         BasicTextField(value, { update(it.take(64)) }, Modifier.weight(1f),
             textStyle = fonts.body1.copy(color = scheme.onSurface), cursorBrush = SolidColor(scheme.primary), singleLine = true,
             decorationBox = { input ->
@@ -100,9 +101,11 @@ internal fun EditPlan(base: ScheduleDisplay, initial: Change, close: () -> Unit,
     val pending = if (transfer || holiday) batch else listOf(candidate)
     val preview = remember(original, rest, pending) { original.adjusted(rest + pending) }
     val originLessons = original.onDate(source)
-    val changed = preview.entries.filter { it.adjustment?.id == item.id }
+    val dates = remember(base, item) { base.datesOf(item) }
     val issue = when {
         personal && start >= end -> "结束时间须晚于开始时间，请选择同一天内的时间"
+        personal && item.until != null && item.until < item.target -> "重复结束日期早于开始日期"
+        personal && dates.isEmpty() -> "所选日期内没有符合条件的周次"
         personal && candidate.title.isBlank() -> "请填写日程名称"
         holiday || transfer -> original.batchIssue(batch, rest) ?: batch.indexOfFirst { row ->
             row.kind == ChangeKind.Transfer && preview.entries.none { it.adjustment?.id == row.id }
@@ -111,9 +114,6 @@ internal fun EditPlan(base: ScheduleDisplay, initial: Change, close: () -> Unit,
         else -> null
     }
     SecondaryScreen(if (personal) "个人日程" else if (holiday || transfer) "节假日调课" else "调整本次课程", close, 16.dp) {
-        if (batch.size == 1 && !existing && (holiday || transfer)) {
-            Text("选好日期后可继续添加多项，最后统一保存。", style = fonts.body2, color = scheme.onSurfaceVariantSummary)
-        }
         if (batch.size > 1) SettingsSection("本次调整 · 共 ${batch.size} 项") {
             batch.forEachIndexed { i, rule ->
                 val conflict = rule.kind == ChangeKind.Transfer && preview.hasConflict(LocalDate.parse(rule.target))
@@ -125,10 +125,10 @@ internal fun EditPlan(base: ScheduleDisplay, initial: Change, close: () -> Unit,
             SettingsSection(if (transfer || holiday) "调整方式" else item.title + " · " + dayFormat.format(source)) {
                 if (transfer || holiday) {
                     SuperSwitch(holiday, { update(item.copy(kind = if (it) ChangeKind.Holiday else ChangeKind.Transfer)) },
-                        "仅放假停课", summary = "关闭后可将一整天的课移到另一日期")
+                        "仅放假停课")
                 } else {
                     SuperSwitch(cancel, { update(item.copy(kind = if (it) ChangeKind.Cancel else ChangeKind.Lesson)) },
-                        "本次停课", summary = "关闭后可更改日期、节次和教室")
+                        "本次停课")
                 }
             }
         }
@@ -141,7 +141,7 @@ internal fun EditPlan(base: ScheduleDisplay, initial: Change, close: () -> Unit,
                 picker = PlanField.Target
             }
             if (transfer) SuperSwitch(item.replaceDay, { update(item.copy(replaceDay = it)) }, "替换补课日原有课程",
-                summary = "默认保留补课日原有课程。个人日程、考试和单独调整始终保留")
+                summary = "保留个人日程、考试和单独调课")
             if (!holiday && !transfer) {
                 if (personal) {
                     ActionCard("开始时间", start) { picker = PlanField.Start }
@@ -153,25 +153,15 @@ internal fun EditPlan(base: ScheduleDisplay, initial: Change, close: () -> Unit,
                 InputRow("地点", item.room) { update(item.copy(room = it)) }
             }
         }
-        if (issue != null) Text(issue, color = scheme.onSurfaceVariantSummary)
-        else {
-            val summary = when {
-                holiday -> "仅暂停日期范围内的原课。补课、单独调整、考试和个人日程保留。"
-                transfer -> "按原第 ${base.week(source)} 周的实际课程补课，原日停课。单独调课优先。"
-                cancel -> "本次不再显示或提醒，其他周不变。"
-                else -> "第 ${preview.week(dest)} 周 · ${dayFormat.format(dest)}"
-            }
-            Text(summary, color = scheme.onSurfaceVariantSummary, style = fonts.body2)
-            if (!holiday && !cancel) {
-                SettingsSection("当天预览") {
-                    preview.onDate(dest).sortedBy { it.startMinute }.forEach {
-                        Text("${it.time}   ${it.title}  ${it.room}", Modifier.padding(14.dp),
-                            style = fonts.body2, color = if (it in changed) scheme.primary else scheme.onSurface)
-                    }
-                }
-                if (preview.hasConflict(dest)) Text("当天存在时间冲突，保存后会同时保留。", color = androidx.compose.ui.graphics.Color(0xFFDA6432))
+        if (personal) {
+            RepeatOptions(item, base, ::update)
+            if (item.intervalDays > 0 && dates.isNotEmpty()) {
+                Text("共 ${dates.size} 次 · 首次 ${dayFormat.format(dates.first())} · 末次 ${dayFormat.format(dates.last())}",
+                    color = scheme.onSurfaceVariantSummary, style = fonts.body2)
             }
         }
+        if (issue != null) Text(issue, color = scheme.onSurfaceVariantSummary)
+        else ConflictHint(remember(preview, pending) { preview.conflictHint(pending) })
         if ((transfer || holiday) && !existing) {
             HyperChip("＋ 继续添加调整", Modifier.fillMaxWidth(), enabled = issue == null) {
                 batch = batch + Change(ChangeKind.Transfer, item.date)
@@ -182,11 +172,12 @@ internal fun EditPlan(base: ScheduleDisplay, initial: Change, close: () -> Unit,
                 index = index.coerceAtMost(batch.lastIndex)
             }
         }
-        HyperChip(if (batch.size > 1) "保存全部 ${batch.size} 项" else "保存",
+        val series = existing && initial.intervalDays > 0
+        HyperChip(if (batch.size > 1) "保存全部 ${batch.size} 项" else if (series) "保存整个系列" else "保存",
             Modifier.fillMaxWidth(), ChipAction.Primary, enabled = issue == null) { save(rest + pending) }
         if (existing) {
             var confirm by remember { mutableStateOf(false) }
-            HyperChip(if (confirm) "确认移除这条记录" else if (personal) "删除日程" else "撤销调整",
+            HyperChip(if (confirm) "确认移除这条记录" else if (series) "删除整个系列" else if (personal) "删除日程" else "撤销调整",
                 Modifier.fillMaxWidth(), ChipAction.Destructive) { if (confirm) save(rest) else confirm = true }
         }
     }

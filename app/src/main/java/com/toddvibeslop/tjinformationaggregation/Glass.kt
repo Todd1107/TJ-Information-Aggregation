@@ -70,17 +70,23 @@ internal enum class ChipAction { Neutral, Primary, Destructive }
 internal fun HyperChip(label: String, modifier: Modifier = Modifier, action: ChipAction = ChipAction.Neutral,
               icon: ImageVector? = null,
               enabled: Boolean = true, click: () -> Unit) {
+    if (icon == null && action == ChipAction.Primary) {
+        top.yukonga.miuix.kmp.basic.TextButton(label, click, modifier, enabled, cornerRadius = chipHeight / 2,
+            minHeight = chipHeight, minWidth = 0.dp, insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 18.dp),
+            colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary())
+        return
+    }
     val dark = isSystemInDarkTheme()
     val shape = RoundedCornerShape(999.dp)
     val fillColor = when {
         !enabled -> scheme.surfaceContainer
-        action == ChipAction.Primary -> if (dark) Color(0xFF93BDFF) else Color(0xFF175CB8)
+        action == ChipAction.Primary -> scheme.primary
         action == ChipAction.Destructive -> Color.White
         else -> scheme.surfaceContainer
     }
     val inkColor = when {
         !enabled -> scheme.onSurfaceVariantSummary
-        action == ChipAction.Primary -> if (dark) Color(0xFF09254A) else Color.White
+        action == ChipAction.Primary -> scheme.onPrimary
         action == ChipAction.Destructive -> Color(0xFFB32632)
         else -> scheme.onSurface
     }

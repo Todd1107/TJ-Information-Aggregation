@@ -129,15 +129,17 @@ class AgendaReceiver : BroadcastReceiver() {
             // Widget boundaries don't need to wake a sleeping device. Keep the user alert independent.
             if (widgets.isEmpty()) alarm.cancel(widgetTick)
             else {
-                val base = school.currentTimetable()?.let { realScheduleDisplay(it, today) } ?: calendarScheduleDisplay(today, active = term)
-                val items = base.adjusted(planStore(context, owner, term.id).changes() + inbox.appointments).timeline()
+                val exams = school.currentExams()?.takeIf { it.term == term }
+                val base = school.currentTimetable()?.takeIf { it.term == term }?.let { realScheduleDisplay(it, today, exams) }
+                    ?: calendarScheduleDisplay(today, exams, term)
+                val items = base.adjusted(planStore(context, term.accountKey, term.id).changes() + inbox.appointments).widgetTimeline()
                 var tick = today.plusDays(1).atStartOfDay(campusZone).toInstant().toEpochMilli()
                 items.forEach {
                     if (it.start > now) tick = minOf(tick, it.start)
                     if (it.end > now) tick = minOf(tick, it.end)
                 }
-                if (R.layout.widget_overview in widgets.values) inbox.tasks.forEach { row ->
-                    val due = row.task.homeworkDue(now) ?: return@forEach
+                if (widgets.values.any { it == R.layout.widget_overview || it == R.layout.widget_tasks }) inbox.tasks.forEach { row ->
+                    val due = row.task.epoch?.takeIf { it > now } ?: return@forEach
                     tick = minOf(tick, due)
                     if (due - now > 86400000L) tick = minOf(tick, due - 86400000L)
                 }

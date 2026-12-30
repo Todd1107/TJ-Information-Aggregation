@@ -1,5 +1,6 @@
 package com.toddvibeslop.tjinformationaggregation.notices
 
+import top.yukonga.miuix.kmp.extra.SuperArrow
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.expandHorizontally
@@ -230,7 +231,7 @@ internal fun NoticesPage(
                         }
                     }
                     AnimatedVisibility(activeTasks.isEmpty() && !state.loading, enter = rowsEnter(), exit = rowsExit()) {
-                        NoticeInfoCard("暂无待办", "点击添加，或从通知详情转为待办。")
+                        NoticeInfoCard("暂无待办", "")
                     }
                     AnimatedVisibility(pending.isNotEmpty(), enter = rowsEnter(), exit = rowsExit()) {
                         Column {
@@ -350,7 +351,7 @@ private fun NoticeInfoCard(title: String, detail: String) {
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text(title, color = scheme.onSurface, style = fonts.body1, fontWeight = FontWeight.Medium)
-        Text(detail, color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
+        if (detail.isNotBlank()) Text(detail, color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
     }
 }
 
@@ -550,77 +551,44 @@ internal fun AssignmentDetailPage(
         }
     }
     SecondaryScreen("作业详情", onClose, horizontal = 16.dp, compactTitle = true) {
-        Text(
-            assignment.title,
-            color = scheme.onSurface,
-            style = fonts.title2,
-            fontWeight = FontWeight.Medium,
-        )
-        Text("Canvas · ${assignment.courseName}", color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
-        val tasks = LocalTasks.current
-        val row = tasks.inbox.byAssignment[assignment.accountKey to assignment.remoteId]
+        val row = LocalTasks.current.inbox.byAssignment[assignment.accountKey to assignment.remoteId]
         val due = assignment.dueAtEpochMs
-        Text(
-            if (due != null && assignment.submissionTypes == "date_only") {
-                formatNoticeTime(due).substringBefore(" ") + " 截止 · 日历未提供具体时间"
-            } else if (due != null) {
-                "${formatNoticeTime(due)} 截止 · ${assignmentDeadlineLabel(due, now)}"
-            } else {
-                "未设截止时间"
-            },
-            color = scheme.onSurface,
-            style = fonts.body1,
-            fontWeight = FontWeight.Medium,
-        )
-        if (row?.task?.edited == true) {
-            Text("以上为 Canvas 原始信息，提醒采用下方的本机设置", style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
-        }
-        if (row != null) TaskSummary(row)
-        if (row != null && !row.task.cancelled && assignment.canMarkComplete()) {
-            if (assignment.locallyCompleted) {
-                Text("已在本机标记完成", color = Color(0xFF22A06B), style = fonts.footnote1)
-            }
-            HyperChip(
-                label = if (assignment.locallyCompleted) "撤销完成" else "标记完成",
-                action = if (assignment.locallyCompleted) ChipAction.Neutral else ChipAction.Primary,
-                click = { tasks.toggle(row) },
-            )
-            Text("仅在本机记录，不会向 Canvas 提交作业。", color = scheme.onSurfaceVariantSummary,
-                style = fonts.footnote1)
-        }
-        assignment.unlockAtEpochMs?.let {
-            Text("开放时间：${formatNoticeTime(it)}", color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
-        }
-        assignment.lockAtEpochMs?.let {
-            Text("锁定时间：${formatNoticeTime(it)}", color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
-        }
+        val originalDeadline = due?.let {
+            if (assignment.submissionTypes == "date_only") formatNoticeTime(it).substringBefore(" ") else formatNoticeTime(it)
+        } ?: "未设截止时间"
+        val status = assignmentSubmissionLabel(assignment, now)
+        val title = row?.task?.title ?: assignment.title
+        DetailTitle(title.removeSuffix(" [${assignment.courseName}]"), "Canvas · " + assignment.courseName)
+        if (row != null) TaskSummary(row, status, now)
+        else NoticeInfoCard(originalDeadline, status.orEmpty())
+        if (assignment.description.isNotBlank()) Text(assignment.description, style = fonts.body1, color = scheme.onSurface)
         val meta = buildList {
+            if (row?.task?.edited == true) {
+                if (row.task.title != assignment.title) add(assignment.title)
+                add("原截止时间  $originalDeadline")
+            }
+            assignment.unlockAtEpochMs?.let { add("开放  " + formatNoticeTime(it)) }
+            assignment.lockAtEpochMs?.let { add("锁定  " + formatNoticeTime(it)) }
             formatPoints(assignment.pointsPossible)?.let { add(it) }
-            assignmentSubmissionLabel(assignment, now)?.let { add("提交状态：$it") }
             if (assignment.omitFromFinalGrade) add("不计入总评")
-            if (assignment.submissionTypes != "date_only") submissionTypeLabels(assignment.submissionTypes).takeIf { it.isNotBlank() }?.let { add(it) }
+            if (assignment.submissionTypes != "date_only")
+                submissionTypeLabels(assignment.submissionTypes).takeIf(String::isNotBlank)?.let { add(it) }
         }
-        if (meta.isNotEmpty()) {
-            Text(meta.joinToString(" · "), color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
+        Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(20.dp))) {
+            if (meta.isNotEmpty()) {
+                var expanded by rememberSaveable(assignment.remoteId) { mutableStateOf(false) }
+                ActionCard("作业信息", "", if (expanded) "收起" else "展开") { expanded = !expanded }
+                AnimatedVisibility(expanded) {
+                    Text(meta.joinToString("\n"), Modifier.padding(16.dp, 8.dp, 16.dp, 16.dp),
+                        style = fonts.body2, color = scheme.onSurfaceVariantSummary)
+                }
+            }
+            SuperArrow("打开原文", enabled = CanvasUrlPolicy.isAllowedWebUrl(assignment.originalUrl) ||
+                assignment.originalUrl == "${CanvasUrlPolicy.ORIGIN}/calendar", onClick = {
+                openFailed = runCatching { uriHandler.openUri(assignment.originalUrl) }.isFailure
+            })
         }
-        Text(
-            assignment.description.ifBlank { "该作业没有文字说明，请打开原文查看。" },
-            color = scheme.onSurface,
-            style = fonts.body1,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            HyperChip(
-                label = "打开原文",
-                action = ChipAction.Primary,
-                enabled = CanvasUrlPolicy.isAllowedWebUrl(assignment.originalUrl) ||
-                    assignment.originalUrl == "${CanvasUrlPolicy.ORIGIN}/calendar",
-                click = {
-                    openFailed = false
-                    runCatching { uriHandler.openUri(assignment.originalUrl) }
-                        .onFailure { openFailed = true }
-                },
-            )
-        }
+        if (row != null && (row.notices.isNotEmpty() || row.changes.isNotEmpty())) Evidence(row)
         if (openFailed) {
             Text(
                 "无法打开对应应用，请检查是否已安装。",
@@ -644,59 +612,30 @@ internal fun NoticeDetailPage(
     val school = notice.sourceId == ONE_SOURCE_ID
     val actions = LocalNoticeActions.current
     var openFailed by remember { mutableStateOf(false) }
-    SecondaryScreen(if (device) "通知详情" else "公告详情", onClose, horizontal = 16.dp, compactTitle = true) {
-        Text(
-            notice.title,
-            color = scheme.onSurface,
-            style = fonts.title2,
-            fontWeight = FontWeight.Medium,
-        )
-        Text(
-            (if (device || school) notice.courseName else "Canvas · ${notice.courseName}") +
-                (notice.author?.let { " · $it" } ?: ""),
-            color = scheme.onSurfaceVariantSummary,
-            style = fonts.footnote1,
-        )
-        Text(
-            if (school) formatNoticeTime(notice.postedAtEpochMs).substringBefore(" ") else formatNoticeTime(notice.postedAtEpochMs),
-            color = scheme.onSurfaceVariantSummary,
-            style = fonts.footnote1,
-        )
-        Text(
-            notice.body.ifBlank { if (school) "列表仅提供标题和发布日期。请打开原文查看正文及附件。" else if (device) "请在原应用查看完整消息。" else "该公告没有正文，请打开原文查看。" },
-            color = scheme.onSurface,
-            style = fonts.body1,
-        )
-        if (!school) {
-            val tasks = LocalTasks.current
-            val row = tasks.inbox.byNotice[notice.identity]
-            var correction by remember(notice.identity) { mutableStateOf(false) }
-            if (row != null) TaskSummary(row) else Evidence(null, notice)
-            if (correction) CorrectionDialog(notice, { correction = false }, onClose)
-            HyperChip(if (row == null) "转为待办或纠错" else "识别纠错", Modifier.fillMaxWidth()) { correction = true }
-        }
-        if (!device && !school) Text(
-            "附件和完整排版请打开原文查看。",
-            color = scheme.onSurfaceVariantSummary,
-            style = fonts.footnote1,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            HyperChip(
-                label = if (device) "打开${notice.courseName}" else "打开原文",
-                action = ChipAction.Primary,
+    val row = if (school) null else LocalTasks.current.inbox.byNotice[notice.identity]
+    val title = if (row != null) "待办详情" else if (device) "通知详情" else "公告详情"
+    SecondaryScreen(title, onClose, horizontal = 16.dp, compactTitle = true) {
+        val date = formatNoticeTime(notice.postedAtEpochMs)
+        val source = listOfNotNull(if (device || school) notice.courseName else "Canvas · " + notice.courseName,
+            notice.author, if (school) date.substringBefore(" ") else date).filter(String::isNotBlank).joinToString(" · ")
+        DetailTitle(row?.task?.title ?: notice.title, source)
+        if (row != null) TaskSummary(row)
+        if (notice.body.isNotBlank() && notice.body != (row?.task?.title ?: notice.title) && notice.body != row?.task?.note)
+            Text(notice.body, color = scheme.onSurface, style = fonts.body1)
+        if (!school) Evidence(row, notice)
+        var correction by remember(notice.identity) { mutableStateOf(false) }
+        if (correction) CorrectionDialog(notice, { correction = false }, onClose)
+        Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(20.dp))) {
+            SuperArrow(if (device) "打开${notice.courseName}" else "打开原文",
                 enabled = school || device || CanvasUrlPolicy.isAllowedWebUrl(notice.originalUrl),
-                click = {
+                onClick = {
                     openFailed = false
                     if (school) actions.onSchool(notice)
                     else if (device) openFailed = !openDeviceNotice(context, notice)
-                    else runCatching { uriHandler.openUri(notice.originalUrl) }
-                        .onFailure { openFailed = true }
-                },
-            )
-            HyperChip(
-                label = if (notice.isRead) "标为未读" else "标为已读",
-                click = onToggleRead,
-            )
+                    else openFailed = runCatching { uriHandler.openUri(notice.originalUrl) }.isFailure
+                })
+            if (!school) SuperArrow(if (row == null) "转为待办或纠错" else "识别纠错", onClick = { correction = true })
+            SuperArrow(if (notice.isRead) "标为未读" else "标为已读", onClick = onToggleRead)
         }
         if (openFailed) {
             Text(
@@ -709,23 +648,48 @@ internal fun NoticeDetailPage(
     }
 }
 @Composable
-private fun TaskSummary(row: TaskRow) {
+private fun DetailTitle(title: String, source: String) {
+    Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, color = scheme.onSurface, style = fonts.title2, fontWeight = FontWeight.Medium)
+        Text(source, color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
+    }
+}
+
+@Composable
+private fun TaskSummary(row: TaskRow, submission: String? = null, now: Long = System.currentTimeMillis()) {
     val tasks = LocalTasks.current
     val task = row.task
-    val summary = listOfNotNull(task.kind, task.day ?: "未设日期", task.time, task.end.takeIf { task.event }, task.place, task.note)
-        .filter { it.isNotBlank() }.joinToString(" · ")
-    NoticeInfoCard(if (task.edited) task.title else "待办 · " + row.sources,
-        summary + if (task.done) " · 已完成" else "")
-    Evidence(row)
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        HyperChip(when {
-            task.cancelled -> "编辑并恢复"
-            task.review.isNotBlank() -> "核对待办"
-            else -> "编辑待办"
-        }) { tasks.edit(task) }
-        if (!task.cancelled && row.assignment?.canMarkComplete() != true &&
-            row.assignment?.completedByCanvas(System.currentTimeMillis()) != true) {
-            HyperChip(if (task.done) "撤销完成" else "标记完成") { tasks.toggle(row) }
+    val status = when {
+        task.cancelled -> "已取消"
+        task.review.isNotBlank() -> task.review
+        task.done && submission != null && row.assignment?.completedByCanvas(now) != true -> "本机已完成 · $submission"
+        task.done -> submission ?: "已完成"
+        else -> submission ?: task.kind
+    }
+    val schedule = when {
+        task.day == null -> if (task.event) "时间待定" else "未设截止时间"
+        else -> listOfNotNull(task.day, task.time, task.end?.takeIf { task.event }?.let { "– $it" },
+            "截止".takeUnless { task.event }).joinToString(" ")
+    }
+    top.yukonga.miuix.kmp.basic.Card(Modifier.fillMaxWidth(), cornerRadius = 22.dp) {
+        Column(Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(schedule, color = scheme.onSurface, style = fonts.body1, fontWeight = FontWeight.Medium)
+            val countdown = if (!task.done && !task.cancelled && !task.event && task.time != null)
+                task.epoch?.let { assignmentDeadlineLabel(it, now) } else null
+            Text(listOfNotNull(status, countdown).joinToString(" · "), color = scheme.primary, style = fonts.body2)
+            if (task.place.isNotBlank()) Text(task.place, style = fonts.body2)
+            if (task.note.isNotBlank()) Text(task.note, style = fonts.body2, color = scheme.onSurfaceVariantSummary)
+            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val canToggle = !task.cancelled && task.review.isBlank() && row.assignment?.completedByCanvas(now) != true
+                HyperChip(when {
+                    task.cancelled -> "编辑并恢复"
+                    task.review.isNotBlank() -> "核对待办"
+                    else -> "编辑待办"
+                }, Modifier.weight(1f), if (canToggle) ChipAction.Neutral else ChipAction.Primary) { tasks.edit(task) }
+                if (canToggle) HyperChip(if (task.done) "撤销完成" else "标记完成", Modifier.weight(1f),
+                    if (task.done) ChipAction.Neutral else ChipAction.Primary) { tasks.toggle(row) }
+            }
         }
     }
 }

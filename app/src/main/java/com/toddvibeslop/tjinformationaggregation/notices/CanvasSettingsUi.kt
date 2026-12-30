@@ -39,7 +39,7 @@ internal fun CanvasSettingsPage(
             .padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (subscribed) "课程与日历订阅" else "连接 Canvas", color = scheme.onSurface,
                 style = fonts.body1, fontWeight = FontWeight.Medium)
-            Text("公告和日历每 6 小时同步。作业提交状态和具体截止时间通过 Canvas 网页登录获取。",
+            Text("每 6 小时同步 · 提交状态需网页登录",
                 color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HyperChip(if (subscribed) "重新检查订阅" else "连接订阅", action = ChipAction.Primary,

@@ -35,7 +35,7 @@ internal fun CompletionDialog(row: TaskRow, dismiss: () -> Unit, confirm: () -> 
     val hint = when {
         row.assignment != null -> "仅在本机标记，不会向 Canvas 提交作业。"
         task.schedule() != null -> "完成后将从日程中移除，并停止提醒。"
-        else -> "完成后可在「已完成与已过期」中撤销。"
+        else -> null
     }
     Dialog(onDismissRequest = dismiss) {
         Column(Modifier.widthIn(max = 380.dp).fillMaxWidth()
@@ -46,7 +46,7 @@ internal fun CompletionDialog(row: TaskRow, dismiss: () -> Unit, confirm: () -> 
                 color = scheme.onSurface, modifier = Modifier.semantics { heading() })
             Text(task.title, style = fonts.body1, color = scheme.onSurface,
                 maxLines = 4, overflow = TextOverflow.Ellipsis)
-            Text(hint, style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
+            if (hint != null) Text(hint, style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 HyperChip("取消", Modifier.weight(1f), click = dismiss)
                 HyperChip("完成", Modifier.weight(1f), ChipAction.Primary, click = confirm)
@@ -85,7 +85,7 @@ internal fun TodoCard(row: TaskRow, now: Long, open: () -> Unit) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(info, style = fonts.footnote1, color = accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(t.title, color = if (t.done) muted else scheme.onSurface, style = fonts.body1,
+                Text(t.title.removeSuffix(" [${row.assignment?.courseName}]"), color = if (t.done) muted else scheme.onSurface, style = fonts.body1,
                     fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
             val locked = row.assignment?.completedByCanvas(now) == true
@@ -168,10 +168,10 @@ internal fun EditTodo(initial: Todo, close: () -> Unit, save: (Todo?) -> Unit) {
             ActionCard("日期", item.day ?: "未设置") { picker = PlanField.Target }
             ActionCard(if (item.event) "开始时间" else "时间", item.time ?: "未设置") { picker = PlanField.Start }
             if (item.event && item.time != null) ActionCard("结束时间", item.end ?: "默认 1 小时") { picker = PlanField.End }
-            if (item.day != null && item.time != null) ActionCard("仅保留日期", "不设置具体时间") {
+            if (item.day != null && item.time != null) ActionCard("仅保留日期", "") {
                 draft = item.copy(time = null, end = null)
             }
-            if (item.day != null || item.time != null) ActionCard("清除日期和时间", "保留为待定事项") {
+            if (item.day != null || item.time != null) ActionCard("清除日期和时间", "") {
                 draft = item.copy(day = null, time = null, end = null)
             }
         }
@@ -179,11 +179,17 @@ internal fun EditTodo(initial: Todo, close: () -> Unit, save: (Todo?) -> Unit) {
             invalid -> "请选择同一天内晚于开始的结束时间"
             item.event && (item.day == null || item.time == null) -> "补齐日期和开始时间后同步至日程"
             item.event && plan.week(day) !in 1..plan.totalWeeks -> "日期不在当前学期内，仅保留在待办中"
-            item.event -> "未完成时同步至日程，提醒跟随「会议与讲座提醒」设置"
-            row?.assignment != null -> "本机修改不会提交作业或更改 Canvas 原始信息"
-            else -> "可暂不设置时间，稍后补充"
+            row?.assignment != null -> "修改仅在本机生效"
+            else -> null
         }
-        Text(hint, color = scheme.onSurfaceVariantSummary, style = fonts.body2)
+        if (hint != null) Text(hint, color = scheme.onSurfaceVariantSummary, style = fonts.body2)
+        val conflict = remember(plan, item) {
+            item.copy(cancelled = false, review = "", dismissed = false).schedule()?.let { draft ->
+                val range = Interval(clockMinute(draft.startTime!!), clockMinute(draft.endTime!!))
+                plan.busy(day).firstOrNull { it.rule != draft.id && it.overlaps(range) }?.let { "与「${it.title}」重叠" }
+            }
+        }
+        ConflictHint(conflict)
         val ready = !review || !item.event || item.day != null && item.time != null
         HyperChip(if (restoring) "确认恢复" else if (review) "确认并保存" else "保存",
             Modifier.fillMaxWidth(), ChipAction.Primary, enabled = item.title.isNotBlank() && !invalid && ready) {

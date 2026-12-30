@@ -98,7 +98,7 @@ internal fun RecognitionSettings() {
     var draft by remember { mutableStateOf<FilterRule?>(null) }
     var adding by remember { mutableStateOf(false) }
     SettingsSection("消息识别") {
-        ActionCard("过滤规则与课程别名", "共 ${rules.size} 条 · 本机生效，移除后可恢复已有缓存", "添加") { adding = true }
+        ActionCard("过滤规则与课程别名", "共 ${rules.size} 条", "添加") { adding = true }
         rules.forEach { rule ->
             val scope = listOf(rule.platform, rule.group).filter { it.isNotEmpty() }.joinToString(" · ")
             ActionCard(rule.type.label + " · " + rule.value, rule.course.ifEmpty { scope.ifEmpty { "全部适用来源" } }, "编辑") {
@@ -179,24 +179,20 @@ internal fun Evidence(row: TaskRow?, notice: NoticeEntity? = null) {
     val originals = group.flatMap(board::originals).sortedBy { it.postedAtEpochMs }
     var open by remember(row?.task?.id, notice?.identity) { mutableStateOf(false) }
     val t = row?.task
-    if (t?.cancelled == true || t?.review?.isNotEmpty() == true || changes.isNotEmpty()) {
-        val title = when {
-            t?.cancelled == true -> "已取消 · 已停止提醒"
-            t?.review?.isNotEmpty() == true -> "待确认 · " + t.review
-            else -> "变更记录"
-        }
-        SettingsSection(title) {
-            for (log in changes.asReversed()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(formatNoticeTime(log.at), style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
-                    Text(log.description, style = fonts.body2, color = scheme.onSurface)
+    if (changes.size == 1) {
+        Text(changes.single().description, style = fonts.body2, color = scheme.onSurfaceVariantSummary)
+    } else if (changes.size > 1) {
+        var expanded by remember(t?.id) { mutableStateOf(t?.review?.isNotBlank() == true) }
+        SettingsSection("变更记录") {
+            ActionCard(changes.last().description, formatNoticeTime(changes.last().at),
+                if (expanded) "收起" else "全部 ${changes.size} 条") { expanded = !expanded }
+            AnimatedVisibility(expanded) {
+                Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    for (log in changes.dropLast(1).asReversed()) {
+                        Text(formatNoticeTime(log.at), style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
+                        Text(log.description, style = fonts.body2, color = scheme.onSurface)
+                    }
                 }
-            }
-            if (t != null) {
-                Text(if (t.cancelled) "核对原文后可编辑并恢复。" else
-                    "当前 · " + t.period() + (if (t.place.isNotBlank()) " · " + t.place else "") +
-                    if (t.edited) "\n已手动修改的字段优先。" else "",
-                    Modifier.padding(16.dp), color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
             }
         }
     }
@@ -204,22 +200,22 @@ internal fun Evidence(row: TaskRow?, notice: NoticeEntity? = null) {
     val unlinked = notice != null && notice.identity in board.unmatched
     if (unlinked) Text("待核对 · 无法唯一匹配原事项，原安排未改动。", color = scheme.primary, style = fonts.body2)
     val count = originals.size + if (row?.assignment != null) 1 else 0
-    SettingsSection("识别依据") {
-        val terms = originals.flatMap { n ->
-            val text = n.signalText()
-            listOfNotNull(assignment.find(text)?.value, meeting.find(text)?.value, lecture.find(text)?.value,
-                Regex("截止|提交|取消|延期|改为|调整|地点|习题课|讲义|通知|考试").find(text)?.value)
-        }.distinct().take(5)
-        val extracted = if (row == null && notice != null)
-            recognize(notice.signalText(), notice.date(), notice.title, notice.author.orEmpty(),
-                recognitionRules(LocalContext.current).names(emptyList())) else null
-        val info = listOfNotNull(row?.course?.ifBlank { null } ?: extracted?.course?.ifBlank { null },
-            row?.assignment?.let { "Canvas 作业" }, terms.joinToString("、").ifBlank { null },
-            t?.period() ?: extracted?.day, extracted?.time, t?.place?.ifBlank { null } ?: extracted?.place?.ifBlank { null })
-        ActionCard("来源与原文 · $count 条", info.joinToString(" · ").ifBlank { "查看原始通知" },
-            if (open) "收起" else "展开") { open = !open }
+    SettingsSection("") {
+        ActionCard("来源与原文 · $count 条", "", if (open) "收起" else "展开") { open = !open }
         AnimatedVisibility(open) {
             Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val terms = originals.flatMap { n ->
+                    val text = n.signalText()
+                    listOfNotNull(assignment.find(text)?.value, meeting.find(text)?.value, lecture.find(text)?.value,
+                        Regex("截止|提交|取消|延期|改为|调整|地点|习题课|讲义|通知|考试").find(text)?.value)
+                }.distinct().take(5)
+                val extracted = if (row == null && notice != null)
+                    recognize(notice.signalText(), notice.date(), notice.title, notice.author.orEmpty(),
+                        recognitionRules(LocalContext.current).names(emptyList())) else null
+                val info = listOfNotNull(row?.course?.ifBlank { null } ?: extracted?.course?.ifBlank { null },
+                    row?.assignment?.let { "Canvas 作业" }, terms.joinToString("、").ifBlank { null },
+                    t?.period() ?: extracted?.day, extracted?.time, t?.place?.ifBlank { null } ?: extracted?.place?.ifBlank { null })
+                if (info.isNotEmpty()) Text(info.joinToString(" · "), style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
                 row?.assignment?.let { a ->
                     Text("Canvas · " + a.courseName + "\n" + a.title + "\n" + a.description,
                         style = fonts.body2, color = scheme.onSurface)

@@ -51,12 +51,12 @@ internal fun TermPage(term: Term, onSelect: suspend (Term) -> Boolean, close: ()
                 ActionCard(term.name, "${term.firstMonday} 开始 · 共 ${term.totalWeeks} 周", "查看") {
                     if (!busy) { message = ""; browsing = term.id }
                 }
-                ActionCard("归档当前学期", "保留本学期课表、考试、个人日程，并保存本机作业和通知的只读副本") { commit(null) }
+                ActionCard("归档当前学期", "保存日程、作业和通知") { commit(null) }
             }
             if (message.isNotEmpty()) Text(message, color = scheme.onSurfaceVariantSummary)
             if (terms.size > 1) SettingsSection("其他学期") {
                 for (other in terms.filterNot { it.id == term.id }) {
-                    ActionCard(other.name, "${other.firstMonday} 开始 · 查看归档或切换学期") {
+                    ActionCard(other.name, "${other.firstMonday} 开始") {
                         if (!busy) { message = ""; browsing = other.id }
                     }
                 }
@@ -65,7 +65,7 @@ internal fun TermPage(term: Term, onSelect: suspend (Term) -> Boolean, close: ()
                 message = ""
                 creating = true
             }
-            Text("仅手动切换。切换前自动归档，原有课表和调课记录按学期保留。通知按发布日期、作业按截止日期归档，无截止日期时按首次同步日期。切换不改变在线订阅。",
+            Text("切换前会自动归档，在线订阅保持不变。",
                 color = scheme.onSurfaceVariantSummary, style = fonts.body2)
         }
         SecondaryPage(creating) {
@@ -121,7 +121,7 @@ private fun CreateTerm(active: Term, terms: List<Term>, busy: Boolean, message: 
         SettingsSection("$year–${year+1} 学年 · 第 $semester 学期") {
             StepRow("起始学年", year, 2000..2099) { year = it; monday = null }
             StepRow("学期", semester, 1..2) { semester = it; monday = null }
-            ActionCard("第一周周一", monday?.toString() ?: "请按学校校历选择日期") { pick = true }
+            ActionCard("第一周周一", monday?.toString() ?: "选择日期") { pick = true }
             StepRow("教学周", teaching, 1..24) { teaching = it }
             StepRow("考试周", exams, 0..4) { exams = it }
         }
@@ -130,7 +130,7 @@ private fun CreateTerm(active: Term, terms: List<Term>, busy: Boolean, message: 
             existing != null && existing != candidate -> "该学期已存在，请从学期列表查看，已有校历不会被覆盖。"
             existing != null -> "与已有学期一致，可直接切回并恢复该学期日程。"
             verifyWeeks -> "部分周数使用了默认值，请先对照校历确认。"
-            candidate == null -> "请核对开学日期与教学周数。创建后会切换到新学期，课程和考试需另行导入。"
+            candidate == null -> "新学期的课程和考试需另行导入。"
             else -> "共 ${candidate.totalWeeks} 周，至 ${candidate.mondayOfWeek(candidate.totalWeeks).plusDays(6)}。请核对后切换。"
         }, color = scheme.onSurfaceVariantSummary)
         if (message.isNotEmpty()) Text(message, color = scheme.onSurface)

@@ -92,8 +92,9 @@ internal fun WeekTitle(weeks: PagerState, homeWeek: Int, badge: String, modifier
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("第 $week 周", color = scheme.onSurface, maxLines = 1, fontSize = if (LocalWindowInfo.current.containerSize.width / LocalDensity.current.density < 380) 21.sp else 25.sp, fontWeight = FontWeight.Bold)
-        if (week == homeWeek && badge.isNotBlank()) {
-            Text(badge, Modifier.weight(1f, fill = false), fontSize = 13.sp, color = scheme.onSurfaceVariantSummary,
+        val status = if (week == homeWeek) LocalPlan.current?.countdown(courseClock()) ?: badge else ""
+        if (status.isNotBlank()) {
+            Text(status, Modifier.weight(1f, fill = false), fontSize = 13.sp, color = scheme.onSurfaceVariantSummary,
                 maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         } else if (week != homeWeek) {
             Box(
@@ -485,13 +486,13 @@ internal fun LessonDetails(item: ScheduleOccurrence, close: () -> Unit, editable
                 style = fonts.footnote1,
             )
         }
-        Text(
-            lesson.adjustment?.let { if (it.kind == ChangeKind.Personal) "个人日程" else "本地调整 · 原定 ${it.date}" }
-                ?: "来源：同济大学教务网页导入",
-            Modifier.padding(start = 8.dp, top = 12.dp),
-            color = scheme.onSurfaceVariantSummary,
-            style = fonts.footnote1,
-        )
+        if (!lesson.personal) CourseNotes(lesson)
+        lesson.adjustment?.takeIf { it.intervalDays > 0 }?.let {
+            Text(it.frequency, Modifier.padding(top = 8.dp), color = scheme.onSurfaceVariantSummary)
+        }
+        val busy = LocalPlan.current?.busy(date).orEmpty()
+        if (editable && busy.count { it.overlaps(Interval(lesson.startMinute, lesson.endMinute)) } > 1)
+            Text("此时段有其他安排", Modifier.padding(top = 8.dp), color = Color(0xFFCE672A))
         if (editable) HyperChip(if (lesson.adjustment?.kind == ChangeKind.Personal) "编辑日程" else "调整本次课程",
             Modifier.fillMaxWidth().padding(top = 16.dp), ChipAction.Primary) {
             close()

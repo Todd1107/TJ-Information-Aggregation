@@ -49,7 +49,7 @@ internal fun RuleSettings() {
         SuperSwitch(enabled, {
             prefs.edit().putBoolean("enabled", it).apply()
             enabled = it
-        }, "关键词自动置顶", summary = "四个来源的标题、正文或课程命中任一关键词即置顶，手动置顶独立保留")
+        }, "关键词自动置顶", summary = "匹配标题、正文或课程")
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             BasicTextField(draft, { draft = it.take(600) },
                 Modifier.fillMaxWidth().background(scheme.background, RoundedCornerShape(14.dp)).padding(14.dp),
@@ -182,7 +182,7 @@ internal fun SearchPage(notices: List<NoticeEntity>, assignments: List<Assignmen
             Text("重置", Modifier.press { query = ""; source = null; course = null; start = null; end = null; focus.clearFocus() }
                 .padding(10.dp), color = scheme.primary, style = fonts.body2)
         }
-        Text("共 ${results.size} 条 · 按发布时间或作业截止日期筛选", color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
+        Text("共 ${results.size} 条", color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
         if (results.isEmpty()) Text("没有匹配的本地记录", Modifier.padding(12.dp), color = scheme.onSurface)
         for (hit in results.take(limit)) {
             val date = hit.date?.let { formatNoticeTime(it).substringBefore(" ") } ?: "无截止日期"
@@ -210,13 +210,12 @@ internal fun canvasHealth(state: NoticesUiState): String {
         state.syncing -> "同步中"
         sync?.requiresReauth == true -> "网页会话需重新验证"
         sync?.lastErrorCategory == "FEEDS_FAILED" -> "同步失败"
-        sync?.lastErrorCategory == "FEEDS_PARTIAL" -> if (sync.lastErrorMessage.isNullOrBlank())
-            "部分更新 · 刷新后可查看具体原因" else "部分更新"
-        sync?.lastErrorCategory == "FEEDS" -> "上次验证已登录 · 每 6 小时同步"
+        sync?.lastErrorCategory == "FEEDS_PARTIAL" -> "部分更新"
+        sync?.lastErrorCategory == "FEEDS" -> "已连接"
         else -> "尚未验证订阅"
     }
-    return listOfNotNull(status, sync?.lastSuccessAtEpochMs?.let { "上次更新 " + formatNoticeTime(it) },
-        sync?.lastErrorMessage?.takeIf { it.isNotBlank() },
-        sync?.lastAttemptAtEpochMs?.takeIf { it != sync.lastSuccessAtEpochMs }?.let { "最近尝试 " + formatNoticeTime(it) }
-    ).joinToString("\n")
+    val updated = sync?.lastSuccessAtEpochMs?.let { formatNoticeTime(it) }
+    val issue = sync?.lastErrorMessage?.takeIf { it.isNotBlank() && !it.contains("令牌") && !sync.requiresReauth }
+    val headline = listOfNotNull(status, updated).joinToString(" · ")
+    return listOfNotNull(headline, issue).joinToString("\n")
 }

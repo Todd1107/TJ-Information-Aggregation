@@ -12,6 +12,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import java.util.UUID
+import top.yukonga.miuix.kmp.extra.WindowDropdown
+import top.yukonga.miuix.kmp.extra.SuperArrow
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
@@ -59,11 +61,13 @@ internal fun WidgetPage(plan: ScheduleDisplay, close: () -> Unit) {
         }
     }
     val inbox = com.toddvibeslop.tjinformationaggregation.notices.LocalTasks.current.inbox
-    val cards by produceState<Map<Int, RemoteViews>>(emptyMap(), plan, inbox) {
+    var editing by rememberSaveable { mutableStateOf<Int?>(null) }
+    val installed = remember(resumed, result) { widgetIds(context, manager) }
+    val cards by produceState<Map<Int, RemoteViews>>(emptyMap(), plan, inbox, resumed) {
         while (true) {
             value = withContext(Dispatchers.IO) {
                 val result = mutableMapOf<Int, RemoteViews>()
-                renderWidgets(context, widgetTypes.values.associateWith { it }, plan.timeline(),
+                renderWidgets(context, widgetTypes.values.associateWith { it }, plan.widgetTimeline(),
                     System.currentTimeMillis(), LocalDate.now(campusZone), inbox) { layout, views -> result[layout] = views }
                 result
             }
@@ -71,13 +75,18 @@ internal fun WidgetPage(plan: ScheduleDisplay, close: () -> Unit) {
         }
     }
     SecondaryScreen("桌面小组件", close) {
-        Text("添加后可在桌面长按调整大小。点课程打开日程，点作业查看待交任务。",
-            color = scheme.onSurfaceVariantSummary, style = fonts.body2)
+        if (installed.isNotEmpty()) SettingsSection("桌面上的小组件") {
+            installed.forEach { (id, layout) ->
+                val same = installed.filterValues { it == layout }.keys.sorted()
+                val suffix = if (same.size > 1) " · ${same.indexOf(id) + 1}" else ""
+                SuperArrow(widgetName(layout) + suffix, summary = "外观与字号", onClick = { editing = id })
+            }
+        }
         for ((provider, layout) in widgetTypes) {
             val small = layout == R.layout.widget_next
-            val large = layout == R.layout.widget_overview
+            val large = layout == R.layout.widget_overview || layout == R.layout.widget_week
             val size = if (small) "2 × 2" else if (large) "4 × 4" else "4 × 2"
-            val title = if (small) "下一节课" else if (large) "今日与作业" else "今日课程"
+            val title = widgetName(layout)
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("$title  ·  $size", Modifier.weight(1f), color = scheme.onSurface, style = fonts.body1)
                 val waiting = target == layout && result == PinResult.Waiting
@@ -119,15 +128,58 @@ internal fun WidgetPage(plan: ScheduleDisplay, close: () -> Unit) {
                     }
                 }
             }
-            cards[layout]?.let { views ->
-                AndroidView(factory = { FrameLayout(it) }, modifier = Modifier.align(Alignment.CenterHorizontally)
-                    .width(if (small) 154.dp else 340.dp).height(if (small) 154.dp else if (large) 310.dp else 145.dp),
-                    update = { host ->
-                        host.removeAllViews()
-                        host.addView(views.apply(context, host))
-                    })
-            }
+            cards[layout]?.let { views -> WidgetPreview(layout, views) }
             Spacer(Modifier.height(4.dp))
         }
     }
+    SecondaryDestination(editing, "组件外观") { id ->
+        val layout = installed[id] ?: return@SecondaryDestination
+        val initial = remember(id) { widgetStyle(context, id) }
+        var theme by rememberSaveable(id) { mutableIntStateOf(initial.theme) }
+        var opacity by rememberSaveable(id) { mutableIntStateOf(initial.opacity) }
+        var size by rememberSaveable(id) { mutableIntStateOf(initial.size) }
+        val style = WidgetStyle(theme, opacity, size)
+        val preview by produceState<RemoteViews?>(null, style, plan, inbox) {
+            value = withContext(Dispatchers.IO) {
+                var card: RemoteViews? = null
+                renderWidgets(context, mapOf(id to layout), plan.widgetTimeline(), System.currentTimeMillis(),
+                    LocalDate.now(campusZone), inbox, style) { _, views -> card = views }
+                card
+            }
+        }
+        SecondaryScreen(widgetName(layout), { editing = null }, 16.dp) {
+            preview?.let { views -> WidgetPreview(layout, views) }
+            SettingsSection("外观") {
+                WindowDropdown(listOf("跟随系统", "浅色", "深色"), theme, "配色") { theme = it }
+                WindowDropdown(listOf("不透明", "15%", "35%", "60%", "全透明"), opacity, "背景透明度") { opacity = it }
+                WindowDropdown(listOf("小", "标准", "大"), size, "字号") { size = it }
+            }
+            HyperChip("保存", Modifier.fillMaxWidth(), ChipAction.Primary) {
+                style.save(context, id)
+                AgendaReceiver.enqueue(context)
+                editing = null
+            }
+        }
+    }
+}
+
+private fun widgetName(layout: Int) = when (layout) {
+    R.layout.widget_next -> "下一项安排"
+    R.layout.widget_today -> "今日安排"
+    R.layout.widget_week -> "一周日程"
+    R.layout.widget_tasks -> "近期待办"
+    else -> "综合信息"
+}
+
+@Composable
+private fun ColumnScope.WidgetPreview(layout: Int, views: RemoteViews) {
+    val context = LocalContext.current
+    val small = layout == R.layout.widget_next
+    val large = layout == R.layout.widget_overview || layout == R.layout.widget_week
+    AndroidView(factory = { FrameLayout(it) }, modifier = Modifier.align(Alignment.CenterHorizontally)
+        .width(if (small) 154.dp else 340.dp).height(if (small) 154.dp else if (large) 310.dp else 145.dp),
+        update = { host ->
+            host.removeAllViews()
+            host.addView(views.apply(context, host))
+        })
 }

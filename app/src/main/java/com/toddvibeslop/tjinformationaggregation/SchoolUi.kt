@@ -47,38 +47,36 @@ internal fun SchoolManagementPage(
     SecondaryScreen("学校信息管理", onClose) {
         SettingsSection("教务系统") {
             ActionCard(
-                title = "登录同济大学教务系统",
-                detail = "在应用内打开教务系统",
+                title = "教务系统登录",
+                detail = "",
                 onClick = onLogin,
             )
             ActionCard(
-                title = if (timetable == null) "尚未导入课表" else "已导入课表",
+                title = "导入课程",
                 detail = timetable?.let {
                     "${it.term.name} · ${it.courses.size} 门课程 · ${it.meetings.size} 条安排"
-                } ?: "从个人课表导入本学期课程",
-                action = "导入课程",
+                } ?: "尚未导入",
                 onClick = onImportTimetable,
             )
             if (canUndoTimetable) {
                 ActionCard(
                     title = "撤销课表导入",
-                    detail = "恢复上一版课表；考试和其他账户的数据不受影响。",
+                    detail = "恢复上一版课表",
                     onClick = onUndoTimetable,
                 )
             }
             ActionCard(
-                title = if (exams == null) "尚未导入考试" else "已导入考试",
+                title = "导入考试",
                 detail = exams?.let {
-                    "${it.term.name} · ${it.exams.size} 场有日期的考试" +
+                    "${it.term.name} · ${it.exams.size} 场考试" +
                         if (it.examType.isNotBlank()) " · ${it.examType}" else ""
-                } ?: "从考试安排导入考试日期和时间",
-                action = "导入考试",
+                } ?: "尚未导入",
                 onClick = onImportExam,
             )
             if (canUndoExams) {
                 ActionCard(
                     title = "撤销考试导入",
-                    detail = "恢复上一版考试；课表和其他账户的数据不受影响。",
+                    detail = "恢复上一版考试",
                     onClick = onUndoExams,
                 )
             }
@@ -88,7 +86,6 @@ internal fun SchoolManagementPage(
             ActionCard(
                 title = "Canvas 通知",
                 detail = "管理课程与日历订阅",
-                action = "管理",
                 onClick = onOpenCanvasSettings,
             )
         }
@@ -98,7 +95,7 @@ internal fun SchoolManagementPage(
         }
         if (accountExpanded) {
             if (confirmSwitch) {
-                InfoCard("要切换网页账户吗？", "本机保存的自动登录账号、密码和校内网页的共享登录状态都会清除，包括 Canvas 网页。原账户的课表和考试仍保存在本机。")
+                InfoCard("要切换网页账户吗？", "将清除自动登录账号、密码和校内网页会话（含 Canvas）。原课表和考试仍保留。")
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     HyperChip("取消") { confirmSwitch = false }
                     HyperChip("确认切换", action = ChipAction.Destructive) {
@@ -127,10 +124,9 @@ private fun InfoCard(title: String, detail: String) {
 
 @Composable
 internal fun SettingsSection(label: String, content: @Composable ColumnScope.() -> Unit) {
-    Text(label, Modifier.padding(start = 16.dp, top = 6.dp), style = fonts.footnote1,
+    if (label.isNotBlank()) Text(label, Modifier.padding(start = 16.dp, top = 6.dp), style = fonts.footnote1,
         color = scheme.onSurfaceVariantSummary)
-    Column(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(20.dp))
-        .clip(RoundedCornerShape(20.dp)), content = content)
+    top.yukonga.miuix.kmp.basic.Card(Modifier.fillMaxWidth(), cornerRadius = 20.dp, content = content)
 }
 
 @Composable
@@ -138,6 +134,10 @@ internal fun ActionCard(
     title: String, detail: String, action: String? = null,
     thumbnail: (@Composable () -> Unit)? = null, onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
+    if (thumbnail == null && onLongClick == null && action == null) {
+        top.yukonga.miuix.kmp.extra.SuperArrow(title, summary = detail.takeIf(String::isNotBlank), onClick = onClick)
+        return
+    }
     Row(
         Modifier.fillMaxWidth().press(longClick = onLongClick, click = onClick).padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -146,7 +146,7 @@ internal fun ActionCard(
         thumbnail?.invoke()
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(title, color = scheme.onSurface, style = fonts.body1, fontWeight = FontWeight.Medium)
-            Text(detail, color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
+            if (detail.isNotBlank()) Text(detail, color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
         }
         if (action != null) {
             Text(action, color = scheme.onSurface, style = fonts.body2, fontWeight = FontWeight.Medium)
@@ -212,7 +212,7 @@ internal fun ImportPreviewOverlay(
                 }
             }
             Text(
-                "确认后才会替换当前来源、账户和学期的对应快照。旧版会保留，可在“我的”中撤销；取消或失败不会改变原数据。",
+                "将替换本学期对应数据，可在「学校信息管理」撤销。",
                 color = scheme.onSurfaceVariantSummary,
                 style = fonts.footnote1,
             )

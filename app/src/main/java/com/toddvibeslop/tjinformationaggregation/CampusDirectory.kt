@@ -127,7 +127,7 @@ internal fun CampusDirectory(compact: Boolean, onOpen: (CampusLink) -> Unit, act
 @Composable
 internal fun CampusThumbnail(link: CampusLink) {
     val shape = RoundedCornerShape(12.dp)
-    val tint = if (androidx.compose.foundation.isSystemInDarkTheme()) Color(0xFF92BCFF) else Color(0xFF2261B9)
+    val tint = scheme.primary
     Box(Modifier.size(42.dp).clip(shape)
         .background(if (link.artwork != null) Color.White else tint.copy(alpha = .10f)),
         contentAlignment = Alignment.Center) {
@@ -172,8 +172,8 @@ internal fun ProfilePage(compact: Boolean, onWidgets: () -> Unit, onPermissions:
                 ActionCard("通知管理", "同步状态、监听与提醒", onClick = onManage)
             }
             SettingsSection("应用") {
-                ActionCard("桌面小组件", "预览并添加课程和作业卡片", onClick = onWidgets)
-                ActionCard("权限管理", "桌面小组件、提醒、通知访问与应用更新", onClick = onPermissions)
+                ActionCard("桌面小组件", "", onClick = onWidgets)
+                ActionCard("权限管理", "", onClick = onPermissions)
                 ActionCard("检查更新", "聚·济 · " + installedVersion(androidx.compose.ui.platform.LocalContext.current), onClick = onUpdate)
             }
         }
@@ -204,13 +204,13 @@ internal fun ListenerSettings() {
                     prefs.edit().putBoolean(source.packageName, selected).apply()
                     if (selected && permitted) com.toddvibeslop.tjinformationaggregation.notices.refreshDeviceNotices(context, source)
                     if (selected && !permitted) context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                }, source.label, summary = if (enabled && !permitted) "等待系统授权" else if (enabled && com.toddvibeslop.tjinformationaggregation.notices.connected) "监听已连接" else if (enabled) "等待系统连接" else if (source.chat) "本机筛选学习消息，需开启消息详情" else "收集手机收到的课程通知")
+                }, source.label, summary = if (enabled && !permitted) "等待系统授权" else if (enabled && com.toddvibeslop.tjinformationaggregation.notices.connected) "监听已连接" else if (enabled) "等待系统连接" else if (source.chat) "需开启消息详情" else null)
             }
             ActionCard("系统通知访问", if (permitted) "已授权" else "未授权") {
                 context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
             }
         }
-        Text("常规监听仅保存筛选后的微信和 QQ 学习消息，无法读取聊天记录或隐藏的正文。关闭后保留已有记录。开发者模式下的指定群收集由独立开关控制。",
+        Text("微信、QQ 仅在本机筛选学习通知。关闭监听会保留已有记录。",
             Modifier.padding(horizontal = 16.dp), style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
     }
 }

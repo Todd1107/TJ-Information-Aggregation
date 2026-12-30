@@ -136,7 +136,7 @@ internal fun PermissionPage(first: Boolean, close: () -> Unit) {
         granted != true && !(access == Access.Send && asked) && access.ordinal !in visited
     }.keys
     SecondaryScreen(if (first) "欢迎使用聚·济" else "权限管理", close) {
-        Text("可按需授权，也可以稍后在「我的 → 权限管理」中设置。提醒和通知监听仍需在「通知管理」中开启。",
+        if (first) Text("权限可稍后设置。提醒和监听需在「通知管理」中开启。",
             color = scheme.onSurfaceVariantSummary, style = fonts.body2)
         SettingsSection("功能权限") {
             grants.forEach { (access, granted) ->

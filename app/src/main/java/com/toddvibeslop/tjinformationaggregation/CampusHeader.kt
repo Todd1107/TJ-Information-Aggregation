@@ -40,6 +40,7 @@ internal enum class HeaderMenu { Display, More, Directory }
 internal enum class CourseView { Week, Day, Overview }
 
 internal enum class ScheduleMenuAction(val label: String) {
+    Free("查空闲"), Review("考试复习"),
     ImportCourses("导入课程"),
     ImportExams("导入考试"),
     CourseSettings("课程设置"),
@@ -246,7 +247,7 @@ internal fun ScheduleMenu(
     val top = with(density) { source.top.toDp() } - 10.dp
     val shade = if (dark) scheme.onSurface.copy(.08f) else scheme.windowDimming.copy(.13f)
     val shape = miuixShape(28.dp)
-    val selectedInk = if (dark) Color(0xFF93BDFF) else Color(0xFF175CB8)
+    val selectedInk = scheme.primary
     var chosen by remember { mutableStateOf<ScheduleMenuAction?>(null) }
     BackHandler(onBack = { if (!closing) { if (choosingView) choosingView = false else { chosen = null; dismiss() } } })
     val progress = remember { Animatable(0f, visibilityThreshold = .001f) }
@@ -270,7 +271,7 @@ internal fun ScheduleMenu(
         val entries = if (kind == HeaderMenu.Directory) {
             listOf(ScheduleMenuAction.AddFavorite, ScheduleMenuAction.ManageFavorites)
         } else {
-            listOf(ScheduleMenuAction.ImportCourses, ScheduleMenuAction.ImportExams, ScheduleMenuAction.CourseSettings)
+            listOf(ScheduleMenuAction.Free, ScheduleMenuAction.Review, ScheduleMenuAction.ImportCourses, ScheduleMenuAction.ImportExams, ScheduleMenuAction.CourseSettings)
         }
         val mainHeight = if (displayMenu) rowHeight + viewHeight + 17.dp else rowHeight * entries.size + 15.dp + entries.size.dp
         val subHeight = viewHeight + rowHeight * 2 + 17.dp

@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
     // Only our immutable reminder PendingIntent can enter the private alias with row identifiers.
     private fun internalDestination(source: android.content.Intent): android.content.Intent? = when {
         source.component?.className == "$packageName.ReminderTarget" -> source
+        source.action == "juji.bulletins" -> android.content.Intent("juji.bulletins").putExtra("channel", ONE_SOURCE_ID)
         source.action == "juji.tasks" -> android.content.Intent("juji.tasks").putExtra("channel", "deadline")
         source.action == "juji.schedule" -> android.content.Intent("juji.schedule")
         else -> null
@@ -352,7 +353,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         }
         val plan = remember(basePlan, changes, board.appointments) { basePlan.adjusted(changes + board.appointments) }
         val display = plan.takeIf { loadedPlan != null || plan.changes.isNotEmpty() }
-        LaunchedEffect(snapshots, changes, term) {
+        LaunchedEffect(snapshots, changes, term, schoolNotices, board.tasks) {
             if (snapshots != null) AgendaReceiver.enqueue(context)
         }
         LaunchedEffect(term, courses, snapshots != null) {
@@ -362,7 +363,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         var subscriptionsOpen by remember { mutableStateOf(false) }
         var webTask by remember { mutableStateOf<WebPurpose?>(null) }
         LaunchedEffect(destination) {
-            if (destination?.action in listOf("juji.schedule", "juji.tasks")) {
+            if (destination?.action in listOf("juji.schedule", "juji.tasks", "juji.bulletins")) {
                 todo = null
                 searchOpen = false
                 termsOpen = false
@@ -394,7 +395,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                 updateMessages(context, items.flatMap { grouped[it.identity] ?: listOf(it) }, action)
             }
         })
-        CompositionLocalProvider(LocalNoticeActions provides actions, LocalPlan provides plan,
+        CompositionLocalProvider(LocalNotes provides store, LocalNoticeActions provides actions, LocalPlan provides plan,
             LocalTasks provides taskActions, LocalOriginal provides basePlan, LocalEdit provides { change ->
                 if (change.id.startsWith("todo:")) todo = board.tasks.firstOrNull { "todo:" + it.task.id == change.id }?.task
                 else editing = change
@@ -698,6 +699,7 @@ private fun CampusContent(
     var courseView by rememberSaveable { mutableStateOf(CourseView.Week) }
     val edit = LocalEdit.current
     val currentPlan = LocalPlan.current
+    var tool by rememberSaveable(currentPlan?.firstMonday) { mutableStateOf<ScheduleMenuAction?>(null) }
     var selectedDay by rememberSaveable { androidx.compose.runtime.mutableIntStateOf(today.dayOfWeek.value) }
     LaunchedEffect(fromWidget, loading) {
         if (!loading && fromWidget != null) {
@@ -846,6 +848,7 @@ private fun CampusContent(
                     closing = false
                     when (action) {
                         ScheduleMenuAction.AddFavorite, ScheduleMenuAction.ManageFavorites -> favoriteAction = action
+                        ScheduleMenuAction.Free, ScheduleMenuAction.Review -> { selected = null; tool = action }
                         ScheduleMenuAction.ImportCourses -> onOpenTimetable()
                         ScheduleMenuAction.ImportExams -> onOpenExam()
                         ScheduleMenuAction.CourseSettings -> onOpenSettings()
@@ -857,6 +860,13 @@ private fun CampusContent(
                 }
             }
         }
+    }
+    if (currentPlan != null) SecondaryDestination(tool, "日程工具") { active ->
+        if (active == ScheduleMenuAction.Free) {
+            val week = if (display == null) currentPlan.homeWeek else weeks.currentPage + 1
+            val day = if (courseView == CourseView.Day) selectedDay else today.dayOfWeek.value
+            AvailabilityPage(currentPlan, currentPlan.firstMonday.plusWeeks(week - 1L).plusDays(day - 1L)) { tool = null }
+        } else RevisionPage(currentPlan) { tool = null }
     }
     if (!layout.tablet) selected?.let { item ->
         LessonSheet(item, dismissing, courseView != CourseView.Overview, close = { dismissing = true }) {

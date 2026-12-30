@@ -129,4 +129,60 @@ class PlannerTest {
         assertFalse(newer("alpha-0.4.9","alpha-0.5.0"))
         assertFalse(newer("alpha-0.5.1/other","alpha-0.5.0"))
     }
+
+    @Test fun emptySlotsMergeNestedAndAdjacentEventsAndClipAtBothEnds() {
+        val busy = listOf(Interval(600,660), Interval(540,615), Interval(550,590),
+            Interval(660,680), Interval(400,485), Interval(770,820))
+        assertEquals(listOf(Interval(485,540), Interval(680,770)), freeSlots(busy, 50, 480, 780))
+        assertTrue(freeSlots(busy, 91, 480, 780).isEmpty())
+        assertEquals(listOf(Interval(480,780)), freeSlots(emptyList(), 300, 480, 780))
+    }
+
+    @Test fun seriesRespectsTeachingWeekParityInclusiveEndAndTermLimit() {
+        val series = personal(monday).copy(title = "复习", intervalDays = 7, parity = 2,
+            until = monday.plusWeeks(3).toString(), examKey = "exam")
+        assertEquals(listOf(monday.plusWeeks(1), monday.plusWeeks(3)), base.datesOf(series))
+        assertEquals(listOf(monday, monday.plusWeeks(2)), base.datesOf(series.copy(parity = 1)))
+        assertEquals(listOf(base.lastDay), base.datesOf(personal(base.lastDay).copy(intervalDays = 1)))
+        assertEquals(series, Json.decodeFromString<Change>(Json.encodeToString(series)))
+        assertEquals(0, Json.decodeFromString<Change>("""{"kind":"Personal","date":"2026-09-14"}""").intervalDays)
+    }
+
+    @Test fun seriesExpandsOncePerDateAndDoesNotChangeSource() {
+        val series = personal(monday).copy(title = "活动", intervalDays = 3, until = monday.plusDays(7).toString())
+        val plan = base.adjusted(listOf(series))
+        val events = plan.timeline().filter { it.entry.personal }
+        assertEquals(listOf(monday, monday.plusDays(3), monday.plusDays(6)), events.map { it.date })
+        assertEquals(3, events.map { it.entry.id }.distinct().size)
+        assertTrue(events.all { it.entry.adjustment == series })
+        assertEquals(2, plan.onDate(monday).size)
+        assertEquals(1, base.onDate(monday).size)
+        assertNotNull(plan.conflictHint(listOf(series)))
+        assertEquals(1, plan.changes.size)
+    }
+
+    @Test fun conflictsAreScopedToTheDraftAndIncludeExamsAndLinkedMeetings() {
+        val exam = com.toddvibeslop.tjinformationaggregation.school.model.Exam("B", "考试课",
+            "2026-09-14T09:35", "2026-09-14T11:00", "101")
+        val imported = base.copy(examsByWeek = mapOf(1 to listOf(exam)))
+        assertFalse(imported.hasConflict(monday))
+        val meeting = personal(monday).copy(title = "讨论", id = "todo:1", startTime = "10:00", endTime = "11:00")
+        val free = personal(monday).copy(title = "午间", startTime = "11:00", endTime = "12:00")
+        val plan = imported.adjusted(listOf(meeting, free))
+        assertTrue(plan.hasConflict(monday))
+        assertNull(plan.conflictHint(listOf(free)))
+        assertTrue(plan.conflictHint(listOf(meeting))!!.contains("考试课"))
+        assertEquals(4, plan.widgetTimeline().count { it.date == monday })
+        assertEquals(listOf(Interval(720,1320)), freeSlots(plan.busy(monday), 60))
+    }
+
+    @Test fun countdownFollowsSingleChangesAndIgnoresPersonalEvents() {
+        val before = monday.atTime(7, 55)
+        assertEquals("5 分后上课", base.countdown(before))
+        assertEquals("5 分后下课", base.countdown(monday.atTime(9,30)))
+        assertNull(base.countdown(monday.atTime(9,35)))
+        val changed = base.adjusted(listOf(transfer, personal(monday)))
+        assertNull(changed.countdown(before))
+        assertEquals("5 分后上课", changed.countdown(sunday.atTime(7,55)))
+    }
 }

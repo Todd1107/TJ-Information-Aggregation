@@ -29,6 +29,10 @@ internal data class Change(
     val startTime: String? = null,
     val endTime: String? = null,
     val id: String = UUID.randomUUID().toString(),
+    val intervalDays: Int = 0,
+    val parity: Int = 0,
+    val until: String? = null,
+    val examKey: String? = null,
 ) {
     val summary get() = when (kind) {
         ChangeKind.Holiday -> "放假停课"
@@ -65,13 +69,12 @@ internal fun ScheduleDisplay.adjusted(changes: List<Change>): ScheduleDisplay {
     val singles = changes.filter { it.kind == ChangeKind.Lesson || it.kind == ChangeKind.Cancel }
         .associateBy { it.original to it.date }
     val result = mutableListOf<ScheduleEntry>()
-    fun add(entry: ScheduleEntry, change: Change, source: String, wholeDay: Boolean = false) {
-        val date = LocalDate.parse(change.target)
+    fun add(entry: ScheduleEntry, change: Change, source: String, wholeDay: Boolean = false, date: LocalDate = LocalDate.parse(change.target)) {
         val first = if (wholeDay) entry.first else change.first
         val last = if (wholeDay) entry.last else change.last
         if (week(date) !in 1..totalWeeks || first !in 1..periods.size || last !in first..periods.size) return
         result += entry.copy(
-            id = "${change.id}:${entry.id}", day = date.dayOfWeek.value, weeks = setOf(week(date)),
+            id = "${change.id}:${entry.id}" + if (change.intervalDays > 0) ":$date" else "", day = date.dayOfWeek.value, weeks = setOf(week(date)),
             first = first, last = last, room = if (wholeDay) entry.room else change.room,
             time = "${change.startTime ?: periods[first - 1].first} – ${change.endTime ?: periods[last - 1].second}",
             adjustment = change, originalId = entry.id, originalDate = source,
@@ -92,7 +95,8 @@ internal fun ScheduleDisplay.adjusted(changes: List<Change>): ScheduleDisplay {
         if (kept.isNotEmpty()) result += entry.copy(weeks = kept)
     }
     for (item in changes.filter { it.kind == ChangeKind.Personal }) {
-        add(ScheduleEntry(item.id, item.title, "", item.room, 1, 1, 1, emptySet(), "", item.title), item, item.date)
+        val entry = ScheduleEntry(item.id, item.title, "", item.room, 1, 1, 1, emptySet(), "", item.title)
+        for (day in datesOf(item)) add(entry, item, day.toString(), date = day)
     }
     return copy(entries = result, changes = changes)
 }
@@ -105,17 +109,6 @@ internal fun ScheduleDisplay.dayLabel(date: LocalDate): String? {
             (it.kind == ChangeKind.Transfer && day == it.date) } -> "休"
         changes.any { it.kind in listOf(ChangeKind.Cancel, ChangeKind.Lesson) && day in listOf(it.date, it.target) } -> "调"
         else -> null
-    }
-}
-
-internal fun ScheduleDisplay.hasConflict(date: LocalDate): Boolean {
-    val lessons = onDate(date)
-    return lessons.any { a ->
-        lessons.any { b -> a !== b && a.startMinute < b.endMinute && b.startMinute < a.endMinute } ||
-            examsByWeek[week(date)].orEmpty().any {
-                it.startsAt() < date.atStartOfDay().plusMinutes(a.endMinute.toLong()) &&
-                    it.endsAt() > date.atStartOfDay().plusMinutes(a.startMinute.toLong())
-            }
     }
 }
 

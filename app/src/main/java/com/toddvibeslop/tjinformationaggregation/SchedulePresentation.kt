@@ -22,6 +22,7 @@ internal data class ScheduleEntry(
     val adjustment: Change? = null,
     val originalId: String? = null,
     val originalDate: String? = null,
+    val courseCode: String = "",
 ) {
     val recurrence: String get() = WeeksParser.format(weeks)
 }
@@ -83,6 +84,7 @@ internal fun realScheduleDisplay(snapshot: TimetableSnapshot, today: LocalDate, 
                 time = "$start – $end",
                 colorSeed = courseColors[meeting.courseCode]?.toString() ?: meeting.courseCode,
                 note = notes[meeting.courseCode],
+                courseCode = meeting.courseCode,
             )
         },
     )
