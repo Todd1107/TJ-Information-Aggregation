@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.layout.*
@@ -34,21 +35,33 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.More
+import top.yukonga.miuix.kmp.icon.extended.Timer
+import top.yukonga.miuix.kmp.icon.extended.Notes
+import top.yukonga.miuix.kmp.icon.extended.Download
+import top.yukonga.miuix.kmp.icon.extended.FileDownloads
+import top.yukonga.miuix.kmp.icon.extended.Settings
+import top.yukonga.miuix.kmp.icon.extended.AddCircle
+import top.yukonga.miuix.kmp.icon.extended.Edit
+import top.yukonga.miuix.kmp.icon.extended.GridView
+import top.yukonga.miuix.kmp.icon.extended.Weeks
+import top.yukonga.miuix.kmp.icon.extended.ListView
+import top.yukonga.miuix.kmp.icon.extended.Layers
 import top.yukonga.miuix.kmp.theme.miuixShape
 
 internal enum class HeaderMenu { Display, More, Directory }
 internal enum class CourseView { Week, Day, Overview }
 
-internal enum class ScheduleMenuAction(val label: String) {
-    Free("查空闲"), Review("考试复习"),
-    ImportCourses("导入课程"),
-    ImportExams("导入考试"),
-    CourseSettings("课程设置"),
-    AddFavorite("添加常用"),
-    ManageFavorites("管理常用"),
-    Overview("总览"),
-    Week("周视图"),
-    Day("日视图"),
+internal enum class ScheduleMenuAction(val label: String, val icon: () -> ImageVector) {
+    Free("查空闲", { MiuixIcons.Timer }),
+    Review("考试复习", { MiuixIcons.Notes }),
+    ImportCourses("导入课程", { MiuixIcons.Download }),
+    ImportExams("导入考试", { MiuixIcons.FileDownloads }),
+    CourseSettings("课程设置", { MiuixIcons.Settings }),
+    AddFavorite("添加常用", { MiuixIcons.AddCircle }),
+    ManageFavorites("管理常用", { MiuixIcons.Edit }),
+    Overview("总览", { MiuixIcons.GridView }),
+    Week("周视图", { MiuixIcons.Weeks }),
+    Day("日视图", { MiuixIcons.ListView }),
 }
 
 @Composable
@@ -215,13 +228,14 @@ private fun MenuDivider() {
 
 @Composable
 private fun MenuRow(
-    label: String, ink: Color, height: Dp,
+    label: String, icon: ImageVector, ink: Color, height: Dp,
     rowModifier: Modifier = Modifier, subtitle: String? = null,
     trailing: @Composable () -> Unit = {},
 ) {
     Row(rowModifier.height(height).padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp), tint = ink)
         Column(Modifier.weight(1f)) {
             Text(label, style = fonts.body1, color = ink, fontWeight = FontWeight.Medium)
             if (subtitle != null) {
@@ -303,7 +317,7 @@ internal fun ScheduleMenu(
             alpha = Motion.reveal(p, 0f, .45f)
         }.semantics { paneTitle = if (choosingView) "视图" else if (displayMenu) "显示选项" else "更多" }) {
             val viewRow: @Composable () -> Unit = {
-                MenuRow(label = "视图", ink = scheme.onSurface, height = viewHeight,
+                MenuRow(label = "视图", icon = MiuixIcons.Layers, ink = scheme.onSurface, height = viewHeight,
                     subtitle = when (courseView) {
                         CourseView.Overview -> "选择视图"
                         CourseView.Day -> "日视图"
@@ -321,7 +335,7 @@ internal fun ScheduleMenu(
                     groups.forEachIndexed { index, group ->
                         if (index > 0) MenuDivider()
                         group.forEach { action ->
-                            MenuRow(label = action.label, ink = scheme.onSurface, height = rowHeight,
+                            MenuRow(label = action.label, icon = action.icon(), ink = scheme.onSurface, height = rowHeight,
                                 rowModifier = Modifier.fillMaxWidth().press { select(action) })
                         }
                     }
@@ -376,7 +390,7 @@ private fun MenuChoice(
         checked -> selectedInk
         else -> scheme.onSurface
     }
-    MenuRow(label = action.label, ink = ink, height = height,
+    MenuRow(label = action.label, icon = action.icon(), ink = ink, height = height,
         rowModifier = Modifier.fillMaxWidth()
             .press(enabled = enabled, click = { select(action) })
             .semantics { role = Role.RadioButton; selected = checked }) {

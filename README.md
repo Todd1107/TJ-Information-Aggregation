@@ -6,7 +6,7 @@
 
 聚·济是一款面向同济大学学生的 Android 应用。上课前查教室，课后看还有哪些作业要交，选课时翻出教务公告，都可以从这里开始。
 
-[下载 alpha-0.9.1 安装包](https://github.com/Todd1107/TJ-Information-Aggregation/releases/download/alpha-0.9.1/JuJi-alpha-0.9.1.apk) · 支持 Android 10 及以上版本。
+[下载 alpha-0.9.2 安装包](https://github.com/Todd1107/TJ-Information-Aggregation/releases/download/alpha-0.9.2/JuJi-alpha-0.9.2.apk) · 支持 Android 10 及以上版本。
 
 首次从本地调试版切换到公开版时，签名不同，需要先卸载调试版。卸载会清除本机课表、通知缓存、个人标记和登录状态。
 
