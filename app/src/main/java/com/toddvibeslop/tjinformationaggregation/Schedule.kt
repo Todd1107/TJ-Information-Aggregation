@@ -141,7 +141,7 @@ internal fun Schedule(
             insideMargin = DpSize(16.dp, 8.dp), onDismissRequest = { closing = true },
             onDismissFinished = { agendaDate = null; next?.let(choose) }) {
             Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding()) {
-                DayAgenda(date, display.onDate(date), week) { next = it; closing = true }
+                DayAgenda(date, display.onDate(date), week, { next = it; closing = true }, { closing = true })
             }
         }
     }
@@ -176,6 +176,7 @@ internal fun Schedule(
                 )
                 repeat(7) { day ->
                     val date = monday.plusDays(day.toLong())
+                    val deadline = LocalLinks.current?.deadlines?.containsKey(date.toString()) == true
                     val hasEvents = !daily && dayEntries[day+1].orEmpty().any { it.personal }
                     val active = if (daily) selectedDay == day + 1 else date == today
                     val ink = if (active) Color.Black else scheme.onSurfaceVariantSummary
@@ -183,7 +184,7 @@ internal fun Schedule(
                         Modifier.weight(1f).padding(2.dp)
                             .then(if (daily) Modifier.press { selectDay(day + 1) }.semantics {
                                 selected = active
-                            } else if (hasEvents) Modifier.press { agendaDate = date } else Modifier)
+                            } else if (hasEvents || deadline) Modifier.press { agendaDate = date } else Modifier)
                             .background(if (active) scheme.secondaryContainer else Color.Transparent, RoundedCornerShape(14.dp))
                             .padding(vertical = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -194,7 +195,8 @@ internal fun Schedule(
                                 if (date.dayOfMonth == 1) "${date.monthValue}/1" else date.dayOfMonth.toString(),
                                 fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = ink,
                             )
-                            if (hasEvents) Box(Modifier.padding(start = 2.dp).size(4.dp).background(scheme.primary, CircleShape))
+                            if (deadline) Box(Modifier.padding(start = 2.dp).size(5.dp).background(Color(0xFFFF913C), CircleShape))
+                            else if (hasEvents) Box(Modifier.padding(start = 2.dp).size(4.dp).background(scheme.primary, CircleShape))
                         }
                     }
                 }
@@ -297,7 +299,9 @@ internal fun Schedule(
                                             conflicting = laneCount > 1,
                                             active = activeLesson == lesson.id,
                                             modifier = Modifier.fillMaxWidth(1f / laneCount)
-                                                .offset(x = laneWidth * lane, y = unit * top),
+                                                .offset(x = laneWidth * lane, y = unit * top)
+                                                .dragSchedule(ScheduleOccurrence(lesson, week, monday.plusDays(day - 1L)),
+                                                    axis, dayWidth, unit, edit),
                                             click = {
                                                 choose(ScheduleOccurrence(lesson, week, monday.plusDays(day - 1L)))
                                             },
@@ -423,12 +427,12 @@ internal fun LessonSheet(
 }
 
 @Composable
-internal fun LessonDetails(item: ScheduleOccurrence, close: () -> Unit, editable: Boolean) {
+internal fun LessonDetails(item: ScheduleOccurrence, close: () -> Unit, editable: Boolean, embedded: Boolean = false) {
     val edit = LocalEdit.current
-    val lesson = item.entry
+    val lesson = LocalPlan.current?.entries?.firstOrNull { it.id == item.entry.id } ?: item.entry
     val date = item.date
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()
+        Modifier.fillMaxWidth().then(if (embedded) Modifier else Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding())
             .padding(bottom = 16.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -440,7 +444,7 @@ internal fun LessonDetails(item: ScheduleOccurrence, close: () -> Unit, editable
                 fontWeight = FontWeight.Medium,
                 color = scheme.onSurface,
             )
-            HyperChip("关闭", icon = MiuixIcons.Close, click = close)
+            if (!embedded) HyperChip("关闭", icon = MiuixIcons.Close, click = close)
         }
         Text(
             "第 ${item.week} 周  ·  ${date.monthValue} 月 ${date.dayOfMonth} 日  周${weekdays[lesson.day - 1]}",
@@ -486,7 +490,13 @@ internal fun LessonDetails(item: ScheduleOccurrence, close: () -> Unit, editable
                 style = fonts.footnote1,
             )
         }
-        if (!lesson.personal) CourseNotes(lesson)
+        if (!lesson.personal) CourseLinks(lesson, close)
+        if (editable && lesson.personal && lesson.adjustment?.id?.startsWith("todo:") == false) {
+            HyperChip("复制到其他日期", Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                close()
+                edit(item.draft().copy(pivot = date.toString()).scoped(0).copy(id = java.util.UUID.randomUUID().toString()))
+            }
+        }
         lesson.adjustment?.takeIf { it.intervalDays > 0 }?.let {
             Text(it.frequency, Modifier.padding(top = 8.dp), color = scheme.onSurfaceVariantSummary)
         }
@@ -543,10 +553,16 @@ private fun DayAgenda(
     lessons: List<ScheduleEntry>,
     week: Int,
     choose: (ScheduleOccurrence) -> Unit,
+    dismiss: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("${date.monthValue}月${date.dayOfMonth}日 · 周${weekdays[date.dayOfWeek.value - 1]}",
             color = scheme.onSurface, style = fonts.title3)
+        LocalLinks.current?.let { links ->
+            links.deadlines[date.toString()].orEmpty().forEach { row ->
+                ActionCard(row.task.title, (row.task.time ?: "当天") + " 截止") { dismiss(); links.show(row) }
+            }
+        }
         if (lessons.isEmpty()) {
             Text("当天没有课程", color = scheme.onSurfaceVariantSummary, style = fonts.body2)
         }

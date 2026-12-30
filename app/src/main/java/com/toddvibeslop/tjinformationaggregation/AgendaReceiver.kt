@@ -1,5 +1,7 @@
 package com.toddvibeslop.tjinformationaggregation
 
+import com.toddvibeslop.tjinformationaggregation.notices.Snoozes
+import com.toddvibeslop.tjinformationaggregation.notices.snoozeAction
 import android.app.*
 import android.appwidget.AppWidgetManager
 import android.content.*
@@ -78,7 +80,11 @@ class AgendaReceiver : BroadcastReceiver() {
             val enabled = prefs.getBoolean("enabled", false) && Reminders.allowed(context)
             val widgets = widgetIds(context, AppWidgetManager.getInstance(context))
             val manager = context.getSystemService(NotificationManager::class.java)
-            if (!enabled) manager.cancelAllClasses()
+            if (!enabled) {
+                manager.cancelAllClasses()
+                prefs.edit().remove("next").apply()
+                Snoozes(context, true, System.currentTimeMillis()).finish()
+            }
             if (!enabled && widgets.isEmpty()) {
                 alarm.cancel(pending)
                 alarm.cancel(widgetTick)
@@ -94,6 +100,8 @@ class AgendaReceiver : BroadcastReceiver() {
             if (enabled) {
                 val lead = prefs.getInt("lead", 15)
                 val active = mutableSetOf<String>()
+                val snoozes = Snoozes(context, true, now)
+                val delivered = mutableSetOf<String>()
                 val sent = prefs.getStringSet("sent", emptySet()).orEmpty()
                 val channel = "lessons"
                 manager.createNotificationChannel(NotificationChannel(channel, "会议与讲座提醒", NotificationManager.IMPORTANCE_HIGH))
@@ -102,22 +110,27 @@ class AgendaReceiver : BroadcastReceiver() {
                     val change = task.schedule() ?: continue
                     val start = task.epoch ?: continue
                     if (start <= now) continue
-                    val target = start - lead * 60_000L
-                    if (target > now) {
-                        next = minOf(next, target)
-                        continue
-                    }
                     val tag = "class/$owner/$start/${change.id}"
-                    if (active.add(tag) && tag !in sent) {
+                    val times = (task.leads ?: listOf(lead)).map { start - it * 60000L }
+                    if (times.isEmpty()) continue
+                    val repeat = snoozes.due(tag, start)
+                    val targets = times + repeat
+                    next = minOf(next, targets.filter { it > now }.minOrNull() ?: Long.MAX_VALUE)
+                    val target = times.filter { it <= now }.maxOrNull() ?: continue
+                    val token = "$tag/$target"
+                    delivered.add(token)
+                    if (active.add(tag) && (token !in sent && tag !in sent || repeat <= now)) {
                         val note = Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_reminder)
                             .setContentTitle("${task.kind}即将开始").setContentText("${formatNoticeTime(start)} 开始，点按查看日程")
                             .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(scheduleIntent(context))
+                            .apply { if (start - now > 600000L) addAction(snoozeAction(context, tag, true)) }
                             .setAutoCancel(true).setTimeoutAfter(start-now).build()
                         manager.notify(tag, 51, note)
                     }
                 }
                 manager.cancelAllClasses(active)
-                prefs.edit().putStringSet("sent", active).apply()
+                snoozes.finish()
+                prefs.edit().putStringSet("sent", delivered).putLong("next", next).apply()
             }
             if (next == Long.MAX_VALUE) alarm.cancel(pending)
             else {
@@ -132,7 +145,8 @@ class AgendaReceiver : BroadcastReceiver() {
                 val exams = school.currentExams()?.takeIf { it.term == term }
                 val base = school.currentTimetable()?.takeIf { it.term == term }?.let { realScheduleDisplay(it, today, exams) }
                     ?: calendarScheduleDisplay(today, exams, term)
-                val items = base.adjusted(planStore(context, term.accountKey, term.id).changes() + inbox.appointments).widgetTimeline()
+                val store = planStore(context, term.accountKey, term.id)
+                val items = base.colored(store).adjusted(store.changes() + inbox.appointments).widgetTimeline()
                 var tick = today.plusDays(1).atStartOfDay(campusZone).toInstant().toEpochMilli()
                 items.forEach {
                     if (it.start > now) tick = minOf(tick, it.start)

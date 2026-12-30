@@ -15,7 +15,6 @@ import kotlinx.coroutines.sync.withLock
 internal object Reminders {
     private val mutex = Mutex()
     private const val JOB = 6150
-    private const val HOUR = 3600000L
     fun settings(context: Context) = context.getSharedPreferences("reminders", Context.MODE_PRIVATE)
     fun allowed(context: Context) = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled() &&
         (Build.VERSION.SDK_INT < 33 ||
@@ -39,9 +38,13 @@ internal object Reminders {
     }
 
     internal fun reminderTimes(due: Long, leads: List<Int>, quiet: Boolean): List<Long> {
+        return minuteTimes(due, leads.map { it * 60 }, quiet)
+    }
+
+    private fun minuteTimes(due: Long, leads: List<Int>, quiet: Boolean): List<Long> {
         val deadline = Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault())
-        return leads.map { hours ->
-            val time = due - hours * HOUR
+        return leads.map { minutes ->
+            val time = due - minutes * 60000L
             when {
                 !quiet -> time
                 quietEnd(time) < due -> quietEnd(time)
@@ -55,6 +58,7 @@ internal object Reminders {
 
     internal fun homeworkTimes(item: Todo, now: Long, leads: List<Int>, quiet: Boolean): List<Long> {
         val due = item.homeworkDue(now) ?: return emptyList()
+        if (item.time != null && item.leads != null) return minuteTimes(due, item.leads, quiet)
         if (leads.isEmpty()) return emptyList()
         if (item.time != null) return reminderTimes(due, leads, quiet)
         // Date-only submissions never acquire a fabricated precise deadline.
@@ -86,7 +90,9 @@ internal object Reminders {
                 val quiet = prefs.getBoolean("quiet", true)
                 val morning = if (quiet) quietEnd(now) else now
                 var next = Long.MAX_VALUE
+                var nextAlert = Long.MAX_VALUE
                 val active = mutableSetOf<String>()
+                val snoozes = Snoozes(context, false, now)
                 val cancel = mutableSetOf<String>()
                 val changes = prefs.edit()
                 val rules = recognitionRules(context)
@@ -138,7 +144,11 @@ internal object Reminders {
                         val task = row.assignment?.let {
                             "$account/${it.sourceId}/due/${CanvasHtml.sha256(it.remoteId)}/$due"
                         } ?: "local/due/${item.id}/$due"
-                        val passed = times.lastOrNull { it <= now }
+                        val repeat = snoozes.due(task, due)
+                        val passed = maxOf(times.lastOrNull { it <= now } ?: 0L, repeat.takeIf { it <= now } ?: 0L).takeIf { it > 0 }
+                        nextAlert = minOf(nextAlert, times.firstOrNull { it > now } ?: Long.MAX_VALUE,
+                            repeat.takeIf { it > now } ?: Long.MAX_VALUE)
+                        if (repeat > now) next = minOf(next, repeat)
                         active.add(task)
                         val lastSent = prefs.getLong(task, 0L)
                         val skip = suppressPast || (baseline && account == key)
@@ -146,6 +156,7 @@ internal object Reminders {
                         if (passed != null && passed > lastSent) {
                             if (!skip && morning > now && morning < due) {
                                 next = minOf(next, morning)
+                                nextAlert = minOf(nextAlert, morning)
                             } else {
                                 if (!skip && morning == now) {
                                     val body = if (item.time == null) "今天截止，具体时间请查看原通知"
@@ -160,7 +171,8 @@ internal object Reminders {
                     }
                 }
                 prefs.all.keys.filter { "/due/" in it && (it !in active || it in cancel) }.forEach { changes.remove(it) }
-                changes.apply()
+                snoozes.finish()
+                changes.putLong("next", nextAlert).apply()
                 manager.activeNotifications.filter { it.tag?.contains("/due/") == true && (it.tag !in active || it.tag in cancel) }
                     .forEach { manager.cancel(it.tag, it.id) }
                 if (!fromJob && next == Long.MAX_VALUE) scheduler.cancel(JOB)
@@ -188,7 +200,10 @@ internal object Reminders {
         val note = Notification.Builder(context, channel).setSmallIcon(R.drawable.ic_reminder)
             .setContentTitle(title).setContentText(body).setOnlyAlertOnce(silent)
             .setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).setContentIntent(pending)
-        if (timeout != null) note.setTimeoutAfter(timeout)
+        if (timeout != null) {
+            note.setTimeoutAfter(timeout)
+            if (channel == "deadline" && timeout > 600000L) note.addAction(snoozeAction(context, tag, false))
+        }
         if (allowed(context)) manager.notify(tag, 1, note.build())
     }
 }
@@ -218,7 +233,16 @@ class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
-            try { Reminders.refresh(context) } finally { pending.finish() }
+            try {
+                val tag = intent.getStringExtra("later")
+                val event = intent.getBooleanExtra("event", false)
+                if (tag != null) {
+                    Snoozes.defer(context, tag, event)
+                    context.getSystemService(NotificationManager::class.java).cancel(tag, if (event) 51 else 1)
+                }
+                if (event) com.toddvibeslop.tjinformationaggregation.AgendaReceiver.refresh(context)
+                else Reminders.refresh(context)
+            } finally { pending.finish() }
         }
     }
 }

@@ -43,9 +43,9 @@ private fun Field(value: String, hint: String, update: (String) -> Unit) {
 @Composable
 private fun RuleEditor(initial: FilterRule, existing: Boolean, close: () -> Unit, apply: (FilterRule?) -> Unit) {
     val type = initial.type
-    val sender = type == FilterType.AllowSender || type == FilterType.BlockSender
+    val sender = type == FilterType.Trusted || type == FilterType.AllowSender || type == FilterType.BlockSender
     val alias = type == FilterType.Alias
-    val word = type == FilterType.Ignore
+    val word = type == FilterType.Category || type == FilterType.Ignore
     var value by remember { mutableStateOf(initial.value) }
     var platform by remember { mutableStateOf(initial.platform) }
     var group by remember { mutableStateOf(initial.group) }
@@ -57,6 +57,8 @@ private fun RuleEditor(initial: FilterRule, existing: Boolean, close: () -> Unit
             FilterType.BlockGroup -> "按完整群名匹配。屏蔽优先于白名单。"
             FilterType.BlockSender -> "按完整昵称匹配。群名留空时适用于该来源所有群。"
             FilterType.Ignore -> "隐藏标题或正文含此关键词的通知。不会隐藏 1 系统公告或 Canvas 作业本身。"
+            FilterType.Trusted -> "按完整群昵称匹配，允许接续同群老师的补充消息。"
+            FilterType.Category -> "仅对已通过过滤的消息生效。"
             FilterType.Alias -> "把群名或正文里的简称对应到完整课程名，用于合并不同来源的同一事项。"
         }
         Text(guide, style = fonts.footnote1, color = scheme.onSurfaceVariantSummary)
@@ -69,8 +71,14 @@ private fun RuleEditor(initial: FilterRule, existing: Boolean, close: () -> Unit
         }
         if (sender || word && platform in listOf("微信","QQ")) Field(group, "限定群名（选填）") { group = it }
         Field(value, when { alias -> "课程简称"; word -> "至少两个字的关键词"; sender -> "完整群昵称"; else -> "完整群名" }) { value = it }
+        if (type == FilterType.Category) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (k in listOf(HOMEWORK, MEETING, TALK, OTHER, "通知"))
+                    HyperChip(k, action = if (k == course) ChipAction.Primary else ChipAction.Neutral) { course = k }
+            }
+        }
         if (alias) Field(course, "课表中的完整课程名") { course = it }
-        val valid = value.trim().length >= (if (word || alias) 2 else 1) &&
+        val valid = (type != FilterType.Category || course.isNotBlank()) && value.trim().length >= (if (word || alias) 2 else 1) &&
             (!alias || course.trim().length >= 2 && course.trim() != value.trim())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             HyperChip("取消", Modifier.weight(1f), click = close)
@@ -153,6 +161,9 @@ internal fun CorrectionDialog(item: NoticeEntity, close: () -> Unit, ignored: ()
                 tasks.edit(draft.copy(kind = kind))
                 close()
             }
+        }
+        HyperChip("记住关键词分类", Modifier.fillMaxWidth()) {
+            filter = FilterRule(FilterType.Category, "", item.platform(), if (item.isChat) item.title else "", row?.task?.kind ?: "通知")
         }
         HyperChip("忽略此类消息", Modifier.fillMaxWidth()) {
             filter = FilterRule(FilterType.Ignore, "", item.platform(), if (item.isChat) item.title else "")

@@ -325,7 +325,19 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
             }
         }
         val loadedPlan = (schedule as? ScheduleStartup.Ready)?.display
-        val basePlan = remember(loadedPlan, today, term) { loadedPlan ?: calendarScheduleDisplay(today, active = term) }
+        var styleVersion by remember(store) { mutableStateOf(0) }
+        var dueDots by remember(store) { mutableStateOf(store.getBoolean("dueDots", true)) }
+        var dataOpen by rememberSaveable { mutableStateOf(false) }
+        var linkedDetail by remember { mutableStateOf(false) }
+        var lookup by remember { mutableStateOf<ScheduleOccurrence?>(null) }
+        var examHit by remember { mutableStateOf<com.toddvibeslop.tjinformationaggregation.school.model.Exam?>(null) }
+        var undoPlan by remember(store) { mutableStateOf<List<Change>?>(null) }
+        LaunchedEffect(undoPlan) {
+            if (undoPlan != null) { kotlinx.coroutines.delay(9000); undoPlan = null }
+        }
+        val basePlan = remember(loadedPlan, today, term, styleVersion) {
+            loadedPlan?.colored(store) ?: calendarScheduleDisplay(today, active = term)
+        }
         LaunchedEffect(schedule is ScheduleStartup.Ready) {
             if (schedule is ScheduleStartup.Ready) noticesRequested = true
         }
@@ -353,8 +365,13 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
         }
         val plan = remember(basePlan, changes, board.appointments) { basePlan.adjusted(changes + board.appointments) }
         val display = plan.takeIf { loadedPlan != null || plan.changes.isNotEmpty() }
-        LaunchedEffect(snapshots, changes, term, schoolNotices, board.tasks) {
+        LaunchedEffect(snapshots, changes, term, schoolNotices, board.tasks, styleVersion) {
             if (snapshots != null) AgendaReceiver.enqueue(context)
+        }
+        LaunchedEffect(allNotices, noticesState.assignments) {
+            if (allNotices.isNotEmpty() || noticesState.assignments.isNotEmpty()) withContext(Dispatchers.IO) {
+                context.attachMarks()
+            }
         }
         LaunchedEffect(term, courses, snapshots != null) {
             if (snapshots != null && Reminders.settings(context).getBoolean("enabled", false)) Reminders.refresh(context)
@@ -378,8 +395,8 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
             }
         }
         val split = windowLayout.rail
-        val captureBackdrop = !((!split && (manageOpen || schoolOpen || selectedNotice != null || selectedAssignment != null)) ||
-            todo != null || editing != null || searchOpen || termsOpen || permissionOpen || widgetOpen || updateOpen || canvasSettingsOpen || settingsOpen || site != null || webTask != null ||
+        val captureBackdrop = !(((!split || linkedDetail) && (manageOpen || schoolOpen || selectedNotice != null || selectedAssignment != null)) ||
+            dataOpen || lookup != null || examHit != null || todo != null || editing != null || searchOpen || termsOpen || permissionOpen || widgetOpen || updateOpen || canvasSettingsOpen || settingsOpen || site != null || webTask != null ||
             importState !is ImportState.Idle)
         val oneStatus = remember { OneStatus().apply { last = oneSettings.getLong("last", 0L); status = oneSettings.getString("health", "").orEmpty() } }
         val actions = NoticeActions(schoolNotices.orEmpty(), flags, channel, words, captureBackdrop, oneStatus,
@@ -395,7 +412,27 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                 updateMessages(context, items.flatMap { grouped[it.identity] ?: listOf(it) }, action)
             }
         })
-        CompositionLocalProvider(LocalNotes provides store, LocalNoticeActions provides actions, LocalPlan provides plan,
+        val dueByDay = remember(board, dueDots) {
+            if (!dueDots) emptyMap() else board.tasks.filter {
+                val t = it.task
+                t.kind == HOMEWORK && t.day != null && !t.cancelled && !t.done && t.review.isEmpty()
+            }.groupBy { it.task.day!! }
+        }
+        val links = Links(allNotices, filters, dueByDay, { row ->
+            lookup = null
+            val a = row.assignment
+            if (a != null) { linkedDetail = true; selectedAssignmentId = a.accountKey to a.remoteId }
+            else todo = row.task
+        }, {
+            lookup = null
+            linkedDetail = true
+            selectedNoticeId = it.identity
+            markRead(it, true)
+        }, { key, tint ->
+            store.edit().putString("tint:$key", tint).apply()
+            styleVersion++
+        }, { dataOpen = true }, { searchOpen = true }, { writeTask(it.id, it) })
+        CompositionLocalProvider(LocalLinks provides links, LocalNotes provides store, LocalNoticeActions provides actions, LocalPlan provides plan,
             LocalTasks provides taskActions, LocalOriginal provides basePlan, LocalEdit provides { change ->
                 if (change.id.startsWith("todo:")) todo = board.tasks.firstOrNull { "todo:" + it.task.id == change.id }?.task
                 else editing = change
@@ -459,7 +496,7 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
             }
             CampusContent(
                 profilePane = if (split && (manageOpen || schoolOpen)) profilePane else null,
-                noticePane = if (split && !searchOpen && (selectedNotice != null || selectedAssignment != null)) noticePane else null,
+                noticePane = if (split && !linkedDetail && !searchOpen && (selectedNotice != null || selectedAssignment != null)) noticePane else null,
                 clearNotice = { selectedAssignmentId = null; selectedNoticeId = null },
                 clearProfile = { profileRoute = null },
                 display = display,
@@ -532,21 +569,40 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
                 }
             }
             SecondaryPage(visible = widgetOpen) { WidgetPage(plan) { widgetOpen = false } }
+            SecondaryPage(visible = dataOpen) {
+                DataPage(owner, dueDots, { dueDots = it; store.edit().putBoolean("dueDots", it).apply() }) { dataOpen = false }
+            }
             SecondaryPage(visible = updateOpen) { UpdatePage { updateOpen = false } }
+            SecondaryPage(visible = searchOpen) {
+                SearchPage(allNotices, noticesState.assignments, { lookup = it }, { examHit = it }, { link ->
+                    if (link.external) runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link.url))) }
+                    else site = link
+                }, openNotice = {
+                    selectedNoticeId = it.identity
+                    markRead(it, true)
+                }, openTask = { selectedAssignmentId = it.accountKey to it.remoteId }, close = { searchOpen = false })
+            }
+            SecondaryDestination(lookup, "日程详情") { hit ->
+                SecondaryScreen("日程详情", { lookup = null }, 16.dp) { LessonDetails(hit, { lookup = null }, true, embedded = true) }
+            }
+            SecondaryDestination(examHit, "考试") { exam ->
+                SecondaryScreen(exam.courseName, { examHit = null }, 16.dp) {
+                    listOf(exam.startAt.replace('T', ' '), exam.endAt.replace('T', ' '), exam.location, exam.status, exam.note.orEmpty())
+                        .filter { it.isNotBlank() }.forEach { top.yukonga.miuix.kmp.basic.Text(it, color = scheme.onSurface) }
+                }
+            }
             SecondaryDestination(editing, "课程调整") { draft ->
                 EditPlan(plan, draft, { editing = null }) { next ->
+                    undoPlan = changes
                     changes = next.filterNot { it.id.startsWith("todo:") }
                     store.saveChanges(changes)
                     editing = null
                 }
             }
-            SecondaryPage(visible = searchOpen) {
-                SearchPage(allNotices, noticesState.assignments, openNotice = {
-                    selectedNoticeId = it.identity
-                    markRead(it, true)
-                }, openTask = { selectedAssignmentId = it.accountKey to it.remoteId }, close = { searchOpen = false })
+            if (!split || searchOpen || linkedDetail) noticePane()
+            LaunchedEffect(selectedNoticeId, selectedAssignmentId) {
+                if (selectedNoticeId == null && selectedAssignmentId == null) linkedDetail = false
             }
-            if (!split || searchOpen) noticePane()
             SecondaryDestination(todo, "待办编辑") { draft ->
                 EditTodo(draft, { todo = null }) { item ->
                     writeTask(draft.id, item)
@@ -582,6 +638,14 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
             if (schedule is ScheduleStartup.Ready) {
                 OneRefresh(actions)
                 if (!onboarding) AutoCheckUpdates()
+            }
+            undoPlan?.let { previous ->
+                HyperChip("日程已更新  ·  撤销", Modifier.align(androidx.compose.ui.Alignment.BottomCenter)
+                    .navigationBarsPadding().padding(bottom = 100.dp), ChipAction.Primary) {
+                    changes = previous
+                    store.saveChanges(previous)
+                    undoPlan = null
+                }
             }
             completionId?.let { id ->
                 val target = board.completionTarget(id)
@@ -713,9 +777,9 @@ private fun CampusContent(
         }
     }
     val layout = windowLayout
-    var selected by remember(display) { mutableStateOf<ScheduleOccurrence?>(null) }
+    var selected by remember(display?.key, display?.changes) { mutableStateOf<ScheduleOccurrence?>(null) }
     var dismissing by remember { mutableStateOf(false) }
-    val blur by animateDpAsState(if (!layout.tablet && selected != null && !dismissing) 12.dp else 0.dp, Motion.settle())
+    val blur by animateDpAsState(if (captureBackdrop && !layout.tablet && selected != null && !dismissing) 12.dp else 0.dp, Motion.settle())
     val layer = rememberGraphicsLayer()
     var anchor by remember { mutableStateOf(Rect.Zero) }
     var menu by remember { mutableStateOf<HeaderMenu?>(null) }
@@ -735,7 +799,8 @@ private fun CampusContent(
     val compact = rail || with(LocalDensity.current) {
         LocalWindowInfo.current.containerSize.height.toDp() < 560.dp
     }
-    Box(Modifier.fillMaxSize().background(scheme.background).blur(blur)) {
+    Box(Modifier.fillMaxSize().background(scheme.background).then(
+        if (blur.value >= .5f) Modifier.blur(blur) else Modifier)) {
         CampusPager(
             pager, rail,
             Modifier.fillMaxSize()

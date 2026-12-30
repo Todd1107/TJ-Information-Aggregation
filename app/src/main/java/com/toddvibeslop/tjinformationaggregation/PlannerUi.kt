@@ -31,7 +31,7 @@ internal fun personal(date: LocalDate, first: Int = 1) = Change(ChangeKind.Perso
 
 internal fun ScheduleOccurrence.draft(): Change {
     val old = entry.adjustment
-    if (old != null && old.kind != ChangeKind.Transfer) return old
+    if (old != null && old.kind != ChangeKind.Transfer) return if (old.intervalDays > 0) old.copy(pivot = date.toString()) else old
     return Change(ChangeKind.Lesson, entry.originalDate ?: date.toString(), date.toString(),
         entry.title, entry.room, entry.first, entry.last, entry.originalId ?: entry.id)
 }
@@ -76,7 +76,7 @@ internal fun InputRow(label: String, value: String, hint: String = "", update: (
 @Composable
 internal fun EditPlan(base: ScheduleDisplay, initial: Change, close: () -> Unit, save: (List<Change>) -> Unit) {
     var picker by rememberSaveable { mutableStateOf<PlanField?>(null) }
-    var batch by rememberSaveable(initial, stateSaver = batchSaver) { mutableStateOf(listOf(initial)) }
+    var batch by rememberSaveable(initial, stateSaver = batchSaver) { mutableStateOf(listOf(initial.scoped(0).takeIf { initial.pivot != null } ?: initial.scoped(2))) }
     var index by rememberSaveable(initial) { mutableIntStateOf(0) }
     val item = batch[index]
     fun update(value: Change) { batch = batch.toMutableList().apply { set(index, value) } }
@@ -89,7 +89,14 @@ internal fun EditPlan(base: ScheduleDisplay, initial: Change, close: () -> Unit,
     val start = item.startTime ?: base.periods[item.first-1].first
     val end = item.endTime ?: base.periods[item.last-1].second
     val existing = base.changes.any { it.id == item.id }
-    val rest = remember(base, initial) { base.changes.filterNot { it.id == initial.id } }
+    val prior = base.changes.firstOrNull { it.id == initial.id }
+    val series = prior != null && prior.intervalDays > 0
+    val pivot = initial.pivot ?: initial.target
+    var mode by rememberSaveable(initial) { mutableIntStateOf(if (initial.pivot != null) 0 else 2) }
+    val newId = rememberSaveable(initial) { java.util.UUID.randomUUID().toString() }
+    val rest = remember(base, initial, mode) {
+        base.changes.filterNot { it.id == initial.id } + listOfNotNull(prior?.keepBefore(pivot, mode))
+    }
     picker?.let { field ->
         PlanPicker(field, item, base) { change ->
             if (change != null) update(change)
@@ -98,11 +105,12 @@ internal fun EditPlan(base: ScheduleDisplay, initial: Change, close: () -> Unit,
     }
     val candidate = if (cancel) item.copy(target = item.date) else item.copy(title = item.title.trim(), room = item.room.trim())
     val original = LocalOriginal.current ?: return
-    val pending = if (transfer || holiday) batch else listOf(candidate)
+    val pending = if (transfer || holiday) batch else listOf(if (series && mode != 2) candidate.copy(id = newId) else candidate)
     val preview = remember(original, rest, pending) { original.adjusted(rest + pending) }
     val originLessons = original.onDate(source)
     val dates = remember(base, item) { base.datesOf(item) }
     val issue = when {
+        personal && dest !in base.firstMonday..base.lastDay -> "日期超出当前学期"
         personal && start >= end -> "结束时间须晚于开始时间，请选择同一天内的时间"
         personal && item.until != null && item.until < item.target -> "重复结束日期早于开始日期"
         personal && dates.isEmpty() -> "所选日期内没有符合条件的周次"
@@ -114,6 +122,14 @@ internal fun EditPlan(base: ScheduleDisplay, initial: Change, close: () -> Unit,
         else -> null
     }
     SecondaryScreen(if (personal) "个人日程" else if (holiday || transfer) "节假日调课" else "调整本次课程", close, 16.dp) {
+        if (series) SettingsSection("修改或删除") {
+            top.yukonga.miuix.kmp.extra.WindowDropdown(listOf("仅这一次", "这次及以后", "整个系列"), mode, "范围") {
+                val timed = initial.copy(startTime = item.startTime, endTime = item.endTime,
+                    title = item.title, room = item.room, tint = item.tint)
+                mode = it
+                update(timed.scoped(mode))
+            }
+        }
         if (batch.size > 1) SettingsSection("本次调整 · 共 ${batch.size} 项") {
             batch.forEachIndexed { i, rule ->
                 val conflict = rule.kind == ChangeKind.Transfer && preview.hasConflict(LocalDate.parse(rule.target))
@@ -154,14 +170,15 @@ internal fun EditPlan(base: ScheduleDisplay, initial: Change, close: () -> Unit,
             }
         }
         if (personal) {
-            RepeatOptions(item, base, ::update)
+            SettingsSection("日程颜色") { ColorOptions(item.tint) { update(item.copy(tint = it)) } }
+            if (!series || mode != 0) RepeatOptions(item, base, ::update)
             if (item.intervalDays > 0 && dates.isNotEmpty()) {
                 Text("共 ${dates.size} 次 · 首次 ${dayFormat.format(dates.first())} · 末次 ${dayFormat.format(dates.last())}",
                     color = scheme.onSurfaceVariantSummary, style = fonts.body2)
             }
         }
         if (issue != null) Text(issue, color = scheme.onSurfaceVariantSummary)
-        else ConflictHint(remember(preview, pending) { preview.conflictHint(pending) })
+        else ConflictList(preview, pending)
         if ((transfer || holiday) && !existing) {
             HyperChip("＋ 继续添加调整", Modifier.fillMaxWidth(), enabled = issue == null) {
                 batch = batch + Change(ChangeKind.Transfer, item.date)
@@ -172,12 +189,11 @@ internal fun EditPlan(base: ScheduleDisplay, initial: Change, close: () -> Unit,
                 index = index.coerceAtMost(batch.lastIndex)
             }
         }
-        val series = existing && initial.intervalDays > 0
-        HyperChip(if (batch.size > 1) "保存全部 ${batch.size} 项" else if (series) "保存整个系列" else "保存",
+        HyperChip(if (batch.size > 1) "保存全部 ${batch.size} 项" else if (series && mode == 2) "保存整个系列" else "保存",
             Modifier.fillMaxWidth(), ChipAction.Primary, enabled = issue == null) { save(rest + pending) }
         if (existing) {
-            var confirm by remember { mutableStateOf(false) }
-            HyperChip(if (confirm) "确认移除这条记录" else if (series) "删除整个系列" else if (personal) "删除日程" else "撤销调整",
+            var confirm by remember(mode, item) { mutableStateOf(false) }
+            HyperChip(if (confirm) "确认移除这条记录" else if (series && mode == 2) "删除整个系列" else if (personal) "删除日程" else "撤销调整",
                 Modifier.fillMaxWidth(), ChipAction.Destructive) { if (confirm) save(rest) else confirm = true }
         }
     }

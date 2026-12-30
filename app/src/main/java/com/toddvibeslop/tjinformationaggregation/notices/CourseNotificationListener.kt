@@ -232,7 +232,7 @@ class CourseNotificationListener : NotificationListenerService() {
                             val buffer = ChatSeriesBuffer()
                             for (item in database.noticeDao().recentDevice(DEVICE_SOURCE, DEVICE_ACCOUNT,
                                 System.currentTimeMillis() - CHAT_WINDOW).asReversed()) {
-                                if (item.isChat && rules.allows(item)) buffer.add(item, courses)
+                                if (item.isChat && rules.allows(item)) buffer.add(item, courses, rules)
                             }
                             filters = rules.entries
                             fragments = buffer
@@ -240,7 +240,7 @@ class CourseNotificationListener : NotificationListenerService() {
                         for (part in parts) {
                             if (!hasNotificationAccess(applicationContext) || !pushSettings(applicationContext)
                                     .getBoolean(source.packageName, false)) break
-                            val batch = fragments.add(part, courses)
+                            val batch = fragments.add(part, courses, rules)
                             trimFragments()
                             if (batch.hit == null) continue
                             for (row in batch.rows) {

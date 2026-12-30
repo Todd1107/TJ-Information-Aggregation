@@ -28,6 +28,10 @@ internal data class Todo(
     val edited: Boolean = false,
     // Null on legacy edits means all fields were explicitly saved.
     val changed: Set<String>? = null,
+    val subject: String? = null,
+    val leads: List<Int>? = null,
+    val parent: String? = null,
+    val standalone: Boolean = false,
     val acceptedRevision: String? = null,
     @kotlinx.serialization.Transient val cancelled: Boolean = false,
     @kotlinx.serialization.Transient val review: String = "",
@@ -54,7 +58,7 @@ internal data class Todo(
 
     fun applyLocal(local: Todo, completed: Boolean): Todo {
         val fields = local.changed
-        if (!local.edited) return copy(id = local.id, done = completed)
+        if (!local.edited) return copy(id = local.id, done = completed, subject = local.subject, leads = local.leads, parent = local.parent, standalone = local.standalone)
         if (fields == null) return local.copy(done = completed)
         return local.copy(
             title = if ("title" in fields) local.title else title,
@@ -96,7 +100,7 @@ internal fun SharedPreferences.saveTodos(tasks: List<Todo>) =
 
 internal data class TaskRow(val task: Todo, val notices: List<NoticeEntity> = emptyList(),
                             val assignment: AssignmentEntity? = null, val course: String = "",
-                            val changes: List<RevisionLog> = emptyList()) {
+                            val changes: List<RevisionLog> = emptyList(), val children: List<Todo> = emptyList()) {
     val sources get() = (listOfNotNull(assignment?.let { "Canvas" }) + notices.map { it.platform() })
         .distinct().joinToString("、").ifEmpty { "手动添加" }
     val stamp get() = notices.maxOfOrNull { it.postedAtEpochMs } ?: assignment?.firstSeenAtEpochMs ?: 0L
@@ -133,7 +137,7 @@ internal fun String.normalized() = lowercase().replace(punctuation, "")
 internal val NoticeEntity.isChat get() = sourceId == DEVICE_SOURCE &&
     PushSource.entries.any { it.chat && it.packageName == courseId }
 
-internal fun NoticeEntity.classify(courses: List<String>, followUp: Boolean = false): Recognition? {
+internal fun NoticeEntity.classify(courses: List<String>, followUp: Boolean = false, trusted: Boolean = false): Recognition? {
     val chat = isChat
     val text = if (chat) body else "$title\n$body"
     if (hasRevision(text)) {
@@ -143,7 +147,7 @@ internal fun NoticeEntity.classify(courses: List<String>, followUp: Boolean = fa
         return Recognition(null, title, course = course)
     }
     return recognize(text, Instant.ofEpochMilli(postedAtEpochMs).atZone(campusZone).toLocalDate(),
-        if (chat) title else courseName, author.orEmpty(), courses, chat)
+        if (chat) title else courseName, if (trusted) "老师" else author.orEmpty(), courses, chat)
 }
 
 // Keep every original for links and manual corrections. Don't merge distinct Canvas assignments.
@@ -169,16 +173,16 @@ internal fun inbox(notices: List<NoticeEntity>, assignments: List<AssignmentEnti
     val buffer = ChatSeriesBuffer()
     for (item in notices.sortedWith(compareBy({ it.postedAtEpochMs }, { it.createdAtEpochMs }))) {
         if (item.sourceId == ONE_SOURCE_ID || !rules.allows(item)) continue
-        if (!item.isChat) {
-            recognized[item] = item.classify(names)
+        if (!item.isChat || overrides[item.taskId()]?.standalone == true) {
+            recognized[item] = rules.corrected(item, item.classify(names, trusted = rules.trusted(item)))
             continue
         }
-        val batch = buffer.add(item, names)
+        val batch = buffer.add(item, names, rules)
         if (batch.rows.size > 1) {
             val previous = series.put(batch.combined.identity, batch)
             recognized.remove(previous?.combined ?: batch.rows.first())
         }
-        recognized[batch.combined] = batch.hit
+        recognized[batch.combined] = rules.corrected(batch.combined, batch.hit)
     }
     val subjects = recognized.keys.associateWith(::courseOf)
     val candidates = recognized.keys.filter { !it.isChat || recognized[it] != null || overrides[it.taskId()]?.edited == true }
@@ -191,6 +195,7 @@ internal fun inbox(notices: List<NoticeEntity>, assignments: List<AssignmentEnti
             }
             val day = Instant.ofEpochMilli(n.postedAtEpochMs).atZone(campusZone).toLocalDate()
             when {
+                overrides[n.taskId()]?.standalone == true -> n.taskId()
                 hasRevision(n.signalText()) -> "$day/$context/$text"
                 text.length >= 12 -> "$day/${course.orEmpty()}/$text"
                 text.length >= 6 -> "$day/$context/$text"
@@ -231,7 +236,8 @@ internal fun inbox(notices: List<NoticeEntity>, assignments: List<AssignmentEnti
         }
         val task = if (hit?.kind == null) requireNotNull(edit) else Todo(first.taskId(), hit.title,
             hit.kind, hit.day, hit.time, hit.end, hit.place)
-        val match = tasks.indices.filter { tasks[it].duplicateOf(task, course, first) }.singleOrNull()
+        val match = if (edit?.standalone == true || edit?.parent != null) null else tasks.indices.filter {
+            overrides[tasks[it].task.id]?.standalone != true && tasks[it].duplicateOf(task, course, first) }.singleOrNull()
         if (match == null) tasks += TaskRow(task, group, course = course)
         else {
             val prior = tasks[match]
@@ -256,7 +262,17 @@ internal fun inbox(notices: List<NoticeEntity>, assignments: List<AssignmentEnti
         }
         mergedRow.withReview(override?.acceptedRevision)
     } + edits.filter { it.local }.map { TaskRow(it) }
-    return Inbox(merged.sortedWith(compareBy<TaskRow> { it.task.epoch ?: Long.MAX_VALUE }
+    val rows = merged.associateByTo(linkedMapOf()) { it.task.id }
+    for (child in merged) {
+        val root = rows[child.task.parent] ?: continue
+        if (root.task.parent != null || root.task.id == child.task.id || root.task.kind != child.task.kind ||
+            child.assignment != null || root.task.cancelled || child.task.cancelled) continue
+        rows[root.task.id] = root.copy(notices = (root.notices + child.notices).distinctBy { it.identity },
+            changes = (root.changes + child.changes).distinctBy { it.key }.sortedBy { it.at },
+            children = root.children + child.task)
+        rows.remove(child.task.id)
+    }
+    return Inbox(rows.values.sortedWith(compareBy<TaskRow> { it.task.epoch ?: Long.MAX_VALUE }
         .thenByDescending { it.stamp }.thenBy { it.task.title }),
         messages.sortedByDescending { it.last().postedAtEpochMs }, series, unmatched)
 }
@@ -303,6 +319,8 @@ private fun TaskRow.duplicateOf(candidate: Todo, subject: String, source: Notice
         val sameRoom = old.place.isNotEmpty() && old.place == candidate.place
         if (specific && (sameCourse || sameRoom) || sameRoom && sameCourse) return true
     }
+    if (sameCourse && assignment != null && candidate.time != null && candidate.time == old.time &&
+        left.length >= 5 && source.body.normalized().contains(left)) return true
     if (sameCourse) return left == right || minOf(left.length, right.length) >= 5 &&
         (left.contains(right) || right.contains(left))
     return candidate.time != null && left == right && left.length >= 8 &&

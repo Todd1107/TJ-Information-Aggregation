@@ -9,7 +9,8 @@ import kotlinx.serialization.json.Json
 
 internal enum class FilterType(val label: String) {
     AllowGroup("群白名单"), BlockGroup("屏蔽群"), AllowSender("发言人白名单"),
-    BlockSender("屏蔽发言人"), Ignore("忽略关键词"), Alias("课程别名")
+    BlockSender("屏蔽发言人"), Ignore("忽略关键词"), Alias("课程别名"),
+    Trusted("可信发言人"), Category("关键词分类")
 }
 
 @Serializable
@@ -25,6 +26,19 @@ internal data class FilterRule(
 }
 
 internal class RecognitionRules(val entries: List<FilterRule> = emptyList()) {
+    fun trusted(item: NoticeEntity) = item.isChat && entries.any {
+        it.type == FilterType.Trusted && it.value.isNotBlank() && it.applies(item) && it.value == item.author
+    }
+
+    fun corrected(item: NoticeEntity, hit: Recognition?): Recognition? {
+        if (hit == null || hasRevision(item.signalText()) || item.sourceId == ONE_SOURCE_ID) return hit
+        val rule = entries.lastOrNull {
+            it.type == FilterType.Category && it.value.length >= 2 && it.applies(item) &&
+                it.course in listOf(HOMEWORK, MEETING, TALK, OTHER, "通知") && item.signalText().contains(it.value, true)
+        } ?: return hit
+        return hit.copy(kind = rule.course.takeUnless { it == "通知" })
+    }
+
     fun allows(item: NoticeEntity): Boolean {
         if (item.sourceId == ONE_SOURCE_ID) return true
         var restrictGroup = false

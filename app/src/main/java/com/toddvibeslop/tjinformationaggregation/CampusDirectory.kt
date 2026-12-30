@@ -172,6 +172,10 @@ internal fun ProfilePage(compact: Boolean, onWidgets: () -> Unit, onPermissions:
                 ActionCard("通知管理", "同步状态、监听与提醒", onClick = onManage)
             }
             SettingsSection("应用") {
+                LocalLinks.current?.let {
+                    ActionCard("全局搜索", "", onClick = it.search)
+                    ActionCard("数据与提醒", "", onClick = it.data)
+                }
                 ActionCard("桌面小组件", "", onClick = onWidgets)
                 ActionCard("权限管理", "", onClick = onPermissions)
                 val updates: UpdateMonitor = androidx.lifecycle.viewmodel.compose.viewModel()

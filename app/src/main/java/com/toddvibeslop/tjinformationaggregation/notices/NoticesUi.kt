@@ -116,10 +116,10 @@ internal fun NoticesPage(
     val (history, activeTasks) = remember(board, now) {
         board.tasks.partition { it.task.inHistory(now) }
     }
-    val (review, pending) = activeTasks.partition { it.task.review.isNotBlank() }
+    val (review, pending) = remember(activeTasks) { activeTasks.partition { it.task.review.isNotBlank() } }
     var reviewExpanded by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val reviewOpen = reviewExpanded ?: (review.size <= 3 || pending.isEmpty())
-    val unread = board.messages.count { group -> group.any { !it.isRead } }
+    val unread = remember(board.messages) { board.messages.count { group -> group.any { !it.isRead } } }
     val options = listOf("待办", "通知", "公告")
     val position by animateFloatAsState(tab.toFloat(), Motion.paging, label = "分类切换")
     var historyOpen by rememberSaveable { mutableStateOf(false) }
@@ -237,7 +237,9 @@ internal fun NoticesPage(
                         Column {
                             FoldableSectionHeader("未完成", "${pending.size} 项", expanded) { expanded = !expanded }
                             RevealRows(expanded) {
-                                TaskRows(board.tasks, pending) { Card(it) }
+                                var limit by remember { mutableIntStateOf(30) }
+                                TaskRows(board.tasks, pending.take(limit)) { Card(it) }
+                                if (pending.size > limit) HyperChip("显示更多", Modifier.fillMaxWidth()) { limit += 30 }
                             }
                         }
                     }
@@ -254,20 +256,22 @@ internal fun NoticesPage(
                     if (!state.loading && !state.connected && !details) HyperChip("连接 Canvas 订阅", click = onOpenCanvasSettings)
                 } else key(tab) {
                     val school = tab == 2
-                    val groups = if (school) actions.school.map { listOf(it) } else board.messages
-                    val representatives = groups.associateBy { group ->
-                        group.lastOrNull { actions.flag(it)?.savedAt != null } ?: group.last()
+                    val groups = remember(school, actions.school, board.messages) {
+                        if (school) actions.school.map { listOf(it) } else board.messages
                     }
-                    val current = representatives.map { (item, group) -> item.copy(isRead = group.all { it.isRead }) }
-                    val byId = representatives.entries.associate { it.key.identity to it.value }
+                    val representatives = remember(groups, actions.flags) { groups.associateBy { group ->
+                        group.lastOrNull { actions.flag(it)?.savedAt != null } ?: group.last()
+                    } }
+                    val current = remember(representatives) { representatives.map { (item, group) -> item.copy(isRead = group.all { it.isRead }) } }
+                    val byId = remember(representatives) { representatives.entries.associate { it.key.identity to it.value } }
                     fun pinned(n: NoticeEntity) = if (school && !n.recent(now)) false
                         else actions.flag(n)?.pinnedAt != null || if (school) n.courseId == "pinned" else n.matchesAny(actions.keywords)
-                    val visible = current.filter { !manager.savedOnly || actions.flag(it)?.savedAt != null }
+                    val visible = remember(current, byId, actions.flags, actions.keywords, manager.savedOnly, now) { current.filter { !manager.savedOnly || actions.flag(it)?.savedAt != null }
                         .sortedWith(compareByDescending<NoticeEntity> { pinned(it) }
-                            .thenByDescending { byId.getValue(it.identity).last().postedAtEpochMs })
-                    val (historyMessages, recent) = visible.partition {
+                            .thenByDescending { byId.getValue(it.identity).last().postedAtEpochMs }) }
+                    val (historyMessages, recent) = remember(visible, manager.savedOnly, now, actions.flags, actions.keywords) { visible.partition {
                         !school && !manager.savedOnly && !pinned(it) && !it.recent(now)
-                    }
+                    } }
                     MessageControls(manager, visible, actions)
                     var historyOpen by rememberSaveable { mutableStateOf(false) }
                     var limit by remember(manager.savedOnly) { mutableIntStateOf(30) }

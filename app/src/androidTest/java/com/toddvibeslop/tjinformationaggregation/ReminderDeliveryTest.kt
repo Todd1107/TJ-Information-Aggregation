@@ -35,6 +35,25 @@ class ReminderDeliveryTest {
         }
     }
 
+    @Test fun deadlineOnlyOffersSnoozeIfThereIsStillTime() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        assumeTrue(Reminders.allowed(ctx))
+        val manager = ctx.getSystemService(NotificationManager::class.java)
+        for (ttl in listOf(120000L, 1200000L)) {
+            val tag = "action-test-" + UUID.randomUUID()
+            try {
+                Reminders.send(ctx, tag, "deadline", "测试", "测试", "test", "test", true, ttl)
+                val note = requireNotNull(waitFor(manager, tag, 5000))
+                val actions = note.actions.orEmpty()
+                if (ttl < 600000L) assertTrue(actions.isEmpty())
+                else {
+                    assertTrue(actions.single().title.toString().contains("10 分钟"))
+                    assertTrue(!actions.single().actionIntent.isActivity)
+                }
+            } finally { manager.cancel(tag, 1) }
+        }
+    }
+
     @Test fun testNotificationReachesSystemWithTapAction() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext

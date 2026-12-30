@@ -12,7 +12,7 @@ internal fun ScheduleDisplay.datesOf(change: Change): List<LocalDate> {
     val limit = minOf(change.until?.let(LocalDate::parse) ?: lastDay, lastDay)
     val step = if (change.parity == 0) change.intervalDays.toLong() else 7L
     return generateSequence(first) { it.plusDays(step) }.takeWhile { it <= limit }.filter {
-        it >= firstMonday && (change.parity == 0 || (week(it) - 1) % 2 + 1 == change.parity)
+        it.toString() !in change.excluded && it >= firstMonday && (change.parity == 0 || (week(it) - 1) % 2 + 1 == change.parity)
     }.toList()
 }
 

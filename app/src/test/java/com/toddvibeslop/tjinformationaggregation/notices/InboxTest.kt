@@ -14,6 +14,51 @@ class InboxTest {
         NoticeEntity(DEVICE_SOURCE, DEVICE_ACCOUNT, source.name + at, source.packageName, source.label,
             group, body, body, null, "", at, at, at, at, source.name + at, false, null)
 
+    @Test fun trustedClarificationStaysInOneThread() {
+        val start = message(PushSource.QQ, "明天开班会，请大家准时参加", now, "材料学一班").copy(author = "周老师")
+        val detail = message(PushSource.QQ, "地点：南楼 202", now + 500, start.title).copy(author = "组长")
+        val rules = RecognitionRules(listOf(FilterRule(FilterType.Trusted, "组长", "QQ", start.title)))
+        val board = inbox(listOf(start, detail), emptyList(), emptyList(), emptyList(), now, rules)
+        assertEquals("南楼 202", board.tasks.single().task.place)
+        assertEquals(listOf(start, detail), board.originals(start))
+        assertEquals(1, inbox(listOf(start, detail), emptyList(), emptyList(), emptyList(), now).originals(start).size)
+        assertEquals(1, inbox(listOf(start, detail.copy(body = "老师，地点是南楼 202 吗？")), emptyList(),
+            emptyList(), emptyList(), now, rules).originals(start).size)
+    }
+
+    @Test fun manualChildIsReversibleAndCreatesNoSecondAlarm() {
+        val a = Todo(title = "例会", kind = MEETING, day = day.toString(), time = "13:00")
+        val b = a.copy(id = "local:child", parent = a.id, title = "补充")
+        fun project(vararg tasks: Todo) = inbox(emptyList(), emptyList(), emptyList(), tasks.toList(), now)
+        val board = project(a, b)
+        assertEquals(listOf(b), board.tasks.single().children)
+        assertEquals(1, board.appointments.size)
+        assertEquals(0, project(a.copy(done = true), b).appointments.size)
+        assertEquals(2, project(a, b.copy(parent = null)).tasks.size)
+        assertEquals(1, project(b).tasks.size)
+    }
+
+    @Test fun separateOneRawFragmentAndRestoreOriginal() {
+        val a = message(PushSource.QQ, "明天开班会，请大家准时参加", now, "材料学一班").copy(author = "周老师")
+        val b = message(PushSource.QQ, "地点：南楼 202", now + 500, a.title).copy(author = a.author)
+        val patch = Todo(b.taskId(), "去南楼", MEETING, edited = true, standalone = true)
+        val board = inbox(listOf(a,b), emptyList(), emptyList(), listOf(patch), now)
+        assertEquals(2, board.tasks.size)
+        assertEquals(listOf(a), board.originals(a))
+        val separated = requireNotNull(board.byNotice[b.identity]).task
+        assertEquals(patch.id, separated.id)
+        assertTrue(separated.review.isNotBlank())
+        assertNull(separated.schedule())
+    }
+
+    @Test fun customLeadTimesRespectQuietAndDateOnly() {
+        val task = Todo(title = "课程练习", kind = HOMEWORK, day = day.toString(), time = "15:00", leads = listOf(10,60,60))
+        assertEquals(listOf(now + 5 * 3600000, now + 6 * 3600000 - 600000), Reminders.homeworkTimes(task, now, emptyList(), true))
+        assertTrue(Reminders.homeworkTimes(task.copy(leads = emptyList()), now, listOf(2), true).isEmpty())
+        assertTrue(Reminders.homeworkTimes(task.copy(done = true), now, listOf(2), true).isEmpty())
+        assertEquals(listOf(now), Reminders.homeworkTimes(task.copy(time = null), now, listOf(2), true))
+    }
+
     @Test fun completionResolvesTheLatestVersionByIdAndCannotUndoOrRevive() {
         val original = Todo(title = "计划", kind = MEETING, day = day.toString(), time = "10:00")
         val changed = original.copy(title = "新计划", time = "11:00")

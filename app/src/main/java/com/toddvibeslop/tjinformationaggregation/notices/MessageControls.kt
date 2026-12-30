@@ -15,7 +15,7 @@ internal val NoticeFlags.identity get() = Triple(sourceId, accountKey, remoteId)
 
 internal class NoticeActions(
     val school: List<NoticeEntity>,
-    flags: List<NoticeFlags>,
+    val flags: List<NoticeFlags>,
     val channel: String?,
     val keywords: List<String>,
     val visible: Boolean,

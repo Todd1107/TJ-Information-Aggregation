@@ -75,6 +75,8 @@ internal fun RuleSettings() {
 internal data class SearchHit(
     val source: String, val course: String, val title: String, val text: String, val date: Long?,
     val notice: NoticeEntity? = null, val task: AssignmentEntity? = null, val todo: Todo? = null,
+    val slot: ScheduleOccurrence? = null, val exam: com.toddvibeslop.tjinformationaggregation.school.model.Exam? = null,
+    val link: CampusLink? = null,
 ) {
     fun matches(query: String, platform: String?, subject: String?, start: LocalDate?, end: LocalDate?): Boolean {
         if (platform != null && source != platform || subject != null && course != subject) return false
@@ -109,6 +111,9 @@ private fun FilterRow(labels: List<String>, selected: String?, all: String, choo
 
 @Composable
 internal fun SearchPage(notices: List<NoticeEntity>, assignments: List<AssignmentEntity>,
+                        openSlot: (ScheduleOccurrence) -> Unit,
+                        openExam: (com.toddvibeslop.tjinformationaggregation.school.model.Exam) -> Unit,
+                        openLink: (CampusLink) -> Unit,
                         openNotice: (NoticeEntity) -> Unit, openTask: (AssignmentEntity) -> Unit, close: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var source by rememberSaveable { mutableStateOf<String?>(null) }
@@ -119,25 +124,54 @@ internal fun SearchPage(notices: List<NoticeEntity>, assignments: List<Assignmen
     val focus = LocalFocusManager.current
     val input = remember { FocusRequester() }
     val tasks = LocalTasks.current
-    val index = remember(notices, assignments, tasks.inbox) {
-        (notices.map { notice ->
-            val task = tasks.inbox.byNotice[notice.identity]?.task
-            SearchHit(notice.platform(), notice.courseName, task?.title ?: notice.title,
-                listOfNotNull(notice.title, notice.author, notice.summary, notice.body, task?.note, task?.place)
-                    .joinToString(" "), task?.epoch ?: notice.postedAtEpochMs, notice = notice)
-        } + assignments.map { a ->
-            val t = tasks.inbox.byAssignment[a.accountKey to a.remoteId]?.task
-            SearchHit("Canvas", a.courseName, t?.title ?: a.title, listOfNotNull(a.title, a.description,
-                t?.place, t?.note).joinToString(" "), if (t == null) a.dueAtEpochMs else t.epoch, task = a)
-        } + tasks.inbox.tasks.map { it.task }.filter { it.local }.map {
-                SearchHit("本机待办", it.kind, it.title, it.note + " " + it.place, it.epoch, todo = it)
-            })
-            .sortedByDescending { it.date }
+    val context = LocalContext.current
+    val plan = LocalPlan.current
+    val notes = LocalNotes.current
+    val index by produceState<List<SearchHit>>(emptyList(), notices, assignments, tasks.inbox, plan) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val links = CampusFavorites(context)
+            val saved = notes?.all.orEmpty()
+            val notesBySubject = saved.filterKeys { it.startsWith("course:") }.entries.groupBy {
+                it.key.removePrefix("course:").substringBeforeLast('/')
+            }.mapValues { (_, values) -> values.joinToString(" ") { it.value.toString() } }
+            val schedule = plan?.timeline().orEmpty().map { item ->
+                val date = item.date
+                val e = item.entry
+                val extra = notesBySubject[e.subjectKey].orEmpty()
+                SearchHit(if (e.personal) "日程" else "课程", e.room, e.title,
+                    "${e.teacher} ${e.courseCode} $extra", item.start, slot = ScheduleOccurrence(e, plan!!.week(date), date))
+            }
+            val exams = plan?.examsByWeek?.values.orEmpty().flatten().map { exam ->
+                SearchHit("考试", exam.location, exam.courseName, exam.courseCode, exam.startsAt().atZone(campusZone).toInstant().toEpochMilli(), exam = exam)
+            }
+            val sites = (links.defaults + links.links).distinctBy { it.url }.map {
+                SearchHit("校园入口", "", it.title, it.detail, null, link = it)
+            }
+            (notices.map { notice ->
+                val task = tasks.inbox.byNotice[notice.identity]?.task
+                SearchHit(notice.platform(), notice.courseName, task?.title ?: notice.title,
+                    listOfNotNull(notice.title, notice.author, notice.summary, notice.body, task?.note, task?.place)
+                        .joinToString(" "), task?.epoch ?: notice.postedAtEpochMs, notice = notice)
+            } + assignments.map { a ->
+                val t = tasks.inbox.byAssignment[a.accountKey to a.remoteId]?.task
+                SearchHit("Canvas", a.courseName, t?.title ?: a.title, listOfNotNull(a.title, a.description,
+                    t?.place, t?.note).joinToString(" "), if (t == null) a.dueAtEpochMs else t.epoch, task = a)
+            } + tasks.inbox.tasks.map { it.task }.filter { it.local }.map {
+                    SearchHit("本机待办", it.kind, it.title, it.note + " " + it.place, it.epoch, todo = it)
+                } + schedule + exams + sites)
+                .sortedByDescending { it.date }
+        }
     }
     val subjects = remember(index, source) { index.filter { it.source == "Canvas" && (source == null || source == it.source) }
         .map { it.course }.filter { it.isNotBlank() }.distinct().sorted() }
-    val results = remember(index, query, source, course, start, end) {
-        index.filter { it.matches(query, source, course, start, end) }
+    val results by produceState<List<SearchHit>>(emptyList(), index, query, source, course, start, end) {
+        val term = query
+        if (term.isNotEmpty()) kotlinx.coroutines.delay(100)
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            index.filter { it.matches(term, source, course, start, end) }.distinctBy {
+                if (it.slot != null && start == null && end == null && !it.slot.entry.personal) it.slot.entry.id else it
+            }
+        }
     }
     var limit by remember(query, source, course, start, end) { mutableIntStateOf(20) }
     val today = LocalDate.now(campusZone)
@@ -155,20 +189,20 @@ internal fun SearchPage(notices: List<NoticeEntity>, assignments: List<Assignmen
             picking = null
         }
     }
-    SecondaryScreen("搜索待办和通知", close, compactTitle = true) {
+    SecondaryScreen("全局搜索", close, compactTitle = true) {
         Row(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(22.dp)).padding(16.dp)) {
             BasicTextField(query, { query = it.take(120) }, Modifier.weight(1f).focusRequester(input),
                 textStyle = fonts.body1.copy(color = scheme.onSurface), cursorBrush = SolidColor(scheme.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }), singleLine = true,
                 decorationBox = { field ->
-                    if (query.isEmpty()) Text("标题、正文、课程或发布人", color = scheme.onSurfaceVariantSummary)
+                    if (query.isEmpty()) Text("课程、日程、通知或校园入口", color = scheme.onSurfaceVariantSummary)
                     field()
                 })
             if (query.isNotEmpty()) Text("清除", Modifier.press { query = "" }, color = scheme.primary)
         }
         LaunchedEffect(Unit) { input.requestFocus() }
-        FilterRow(listOf("Canvas") + PushSource.entries.map { it.label } + "教务公告" + "本机待办", source, "全部来源") {
+        FilterRow(listOf("Canvas") + PushSource.entries.map { it.label } + "教务公告" + listOf("本机待办", "课程", "考试", "日程", "校园入口"), source, "全部来源") {
             source = it; course = null; focus.clearFocus()
         }
         if (subjects.isNotEmpty()) FilterRow(subjects, course, "全部课程") { course = it; focus.clearFocus() }
@@ -185,11 +219,14 @@ internal fun SearchPage(notices: List<NoticeEntity>, assignments: List<Assignmen
         Text("共 ${results.size} 条", color = scheme.onSurfaceVariantSummary, style = fonts.footnote1)
         if (results.isEmpty()) Text("没有匹配的本地记录", Modifier.padding(12.dp), color = scheme.onSurface)
         for (hit in results.take(limit)) {
-            val date = hit.date?.let { formatNoticeTime(it).substringBefore(" ") } ?: "无截止日期"
+            val date = hit.date?.let { formatNoticeTime(it).substringBefore(" ") } ?: if (hit.link != null) "" else "无截止日期"
             val meta = listOf(hit.source, hit.course, date + if (hit.task != null && hit.date != null) " 截止" else "")
                 .distinct().filter { it.isNotBlank() }.joinToString(" · ")
             Column(Modifier.fillMaxWidth().press {
                 focus.clearFocus()
+                hit.slot?.let(openSlot)
+                hit.link?.let(openLink)
+                hit.exam?.let(openExam)
                 hit.notice?.let(openNotice)
                 hit.task?.let(openTask)
                 hit.todo?.let(tasks.edit)

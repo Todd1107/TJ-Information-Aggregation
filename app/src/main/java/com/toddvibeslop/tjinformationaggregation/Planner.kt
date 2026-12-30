@@ -33,6 +33,11 @@ internal data class Change(
     val parity: Int = 0,
     val until: String? = null,
     val examKey: String? = null,
+    val excluded: Set<String> = emptySet(),
+    val tint: String? = null,
+    // Editor-only pivot and dragged position, stripped when applying a change.
+    val pivot: String? = null,
+    val draggedTo: String? = null,
 ) {
     val summary get() = when (kind) {
         ChangeKind.Holiday -> "放假停课"
@@ -95,7 +100,7 @@ internal fun ScheduleDisplay.adjusted(changes: List<Change>): ScheduleDisplay {
         if (kept.isNotEmpty()) result += entry.copy(weeks = kept)
     }
     for (item in changes.filter { it.kind == ChangeKind.Personal }) {
-        val entry = ScheduleEntry(item.id, item.title, "", item.room, 1, 1, 1, emptySet(), "", item.title)
+        val entry = ScheduleEntry(item.id, item.title, "", item.room, 1, 1, 1, emptySet(), "", item.tint ?: item.title)
         for (day in datesOf(item)) add(entry, item, day.toString(), date = day)
     }
     return copy(entries = result, changes = changes)

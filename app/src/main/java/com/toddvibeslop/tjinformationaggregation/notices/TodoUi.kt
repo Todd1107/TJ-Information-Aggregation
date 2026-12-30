@@ -175,6 +175,7 @@ internal fun EditTodo(initial: Todo, close: () -> Unit, save: (Todo?) -> Unit) {
                 draft = item.copy(day = null, time = null, end = null)
             }
         }
+        TaskOptions(item, row, { draft = it }, close)
         val hint = when {
             invalid -> "请选择同一天内晚于开始的结束时间"
             item.event && (item.day == null || item.time == null) -> "补齐日期和开始时间后同步至日程"
@@ -186,14 +187,15 @@ internal fun EditTodo(initial: Todo, close: () -> Unit, save: (Todo?) -> Unit) {
         val conflict = remember(plan, item) {
             item.copy(cancelled = false, review = "", dismissed = false).schedule()?.let { draft ->
                 val range = Interval(clockMinute(draft.startTime!!), clockMinute(draft.endTime!!))
-                plan.busy(day).firstOrNull { it.rule != draft.id && it.overlaps(range) }?.let { "与「${it.title}」重叠" }
+                plan.busy(day).filter { it.rule != draft.id && it.overlaps(range) }.takeIf { it.isNotEmpty() }
+                    ?.joinToString("\n") { "${minuteClock(it.start)}–${minuteClock(it.end)} 与「${it.title}」重叠" }
             }
         }
         ConflictHint(conflict)
         val ready = !review || !item.event || item.day != null && item.time != null
         HyperChip(if (restoring) "确认恢复" else if (review) "确认并保存" else "保存",
             Modifier.fillMaxWidth(), ChipAction.Primary, enabled = item.title.isNotBlank() && !invalid && ready) {
-            save(item.copy(title = item.title.trim(), end = item.end.takeIf { item.event },
+            save(item.copy(title = item.title.trim(), leads = item.leads.takeIf { item.time != null && (item.event || item.kind == HOMEWORK) }, end = item.end.takeIf { item.event },
                 acceptedRevision = row?.changes?.lastOrNull()?.key ?: item.acceptedRevision,
                 done = row?.task?.done ?: item.done).savedOver(row?.task ?: initial))
         }
