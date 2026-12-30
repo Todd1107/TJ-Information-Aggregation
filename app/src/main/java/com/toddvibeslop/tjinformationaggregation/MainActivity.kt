@@ -579,7 +579,10 @@ private fun CampusApp(schoolFactory: Deferred<ViewModelProvider.Factory>, destin
             SecondaryDestination(webTask, "学校网页") { purpose ->
                 SchoolWebScreen(purpose, viewModel, onClose = { webTask = null })
             }
-            if (schedule is ScheduleStartup.Ready) OneRefresh(actions)
+            if (schedule is ScheduleStartup.Ready) {
+                OneRefresh(actions)
+                if (!onboarding) AutoCheckUpdates()
+            }
             completionId?.let { id ->
                 val target = board.completionTarget(id)
                 if (target == null) {

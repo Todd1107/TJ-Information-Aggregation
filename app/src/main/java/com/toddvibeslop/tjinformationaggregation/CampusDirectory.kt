@@ -174,7 +174,9 @@ internal fun ProfilePage(compact: Boolean, onWidgets: () -> Unit, onPermissions:
             SettingsSection("应用") {
                 ActionCard("桌面小组件", "", onClick = onWidgets)
                 ActionCard("权限管理", "", onClick = onPermissions)
-                ActionCard("检查更新", "聚·济 · " + installedVersion(androidx.compose.ui.platform.LocalContext.current), onClick = onUpdate)
+                val updates: UpdateMonitor = androidx.lifecycle.viewmodel.compose.viewModel()
+                ActionCard("检查更新", updates.available?.let { "发现新版本 · $it" } ?: "聚·济 · ${updates.version}",
+                    onClick = onUpdate)
             }
         }
         if (windowLayout.tablet && !inline) {

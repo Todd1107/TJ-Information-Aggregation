@@ -200,7 +200,13 @@ internal fun CampusDock(layer: GraphicsLayer, pager: PagerState, ready: Boolean)
                                 scaleX = 1f - .045f * p
                                 scaleY = scaleX
                             }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                            DockIcon(section, shade)
+                            Box {
+                                DockIcon(section, shade)
+                                if (section == Section.Profile && androidx.lifecycle.viewmodel.compose.viewModel<UpdateMonitor>().unread) {
+                                    Box(Modifier.align(Alignment.TopEnd).offset(x = 3.dp).size(7.dp)
+                                        .background(scheme.primary, CircleShape).semantics { contentDescription = "有新版本" })
+                                }
+                            }
                             Text(section.title, style = fonts.footnote2, color = shade, fontWeight = FontWeight.Medium,
                                 maxLines = 1, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
                                     minFontSize = fonts.footnote2.fontSize * .8f, maxFontSize = fonts.footnote2.fontSize))

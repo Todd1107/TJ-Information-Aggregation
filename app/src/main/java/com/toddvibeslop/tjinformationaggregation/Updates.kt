@@ -1,6 +1,14 @@
 package com.toddvibeslop.tjinformationaggregation
 
+import android.app.Application
 import android.content.Context
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import top.yukonga.miuix.kmp.extra.SuperSwitch
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -36,7 +44,7 @@ internal fun newer(tag: String, current: String): Boolean {
     return parts.indices.firstOrNull { parts[it] != old[it] }?.let { parts[it] > old[it] } ?: false
 }
 
-private data class Release(val tag: String, val sha: String, val size: Long, val notes: String) {
+internal data class Release(val tag: String, val sha: String, val size: Long, val notes: String) {
     val url get() = "https://github.com/$project/releases/download/$tag/JuJi-$tag.apk"
 }
 
@@ -65,18 +73,23 @@ private fun checkUpdates(current: String): Release? {
     val releases = fetch("https://api.github.com/repos/$project/releases?per_page=20") {
         JSONArray(it.bufferedReader().readText())
     }
+    return selectUpdate(current, releases)
+}
+
+internal fun selectUpdate(current: String, releases: JSONArray): Release? {
     var best: Release? = null
     for (index in 0 until releases.length()) {
-        val release = releases.getJSONObject(index)
-        val tag = release.getString("tag_name")
+        val release = releases.optJSONObject(index) ?: continue
+        val tag = release.optString("tag_name")
         if (release.optBoolean("draft") || !newer(tag, best?.tag ?: current)) continue
-        val assets = release.getJSONArray("assets")
+        val assets = release.optJSONArray("assets") ?: continue
         for (i in 0 until assets.length()) {
-            val asset = assets.getJSONObject(i)
+            val asset = assets.optJSONObject(i) ?: continue
             if (asset.optString("name") != "JuJi-$tag.apk") continue
-            val digest = asset.getString("digest")
-            check(digest.matches(Regex("sha256:[a-f0-9]{64}")))
-            best = Release(tag, digest.substringAfter(':'), asset.getLong("size"),
+            val digest = asset.optString("digest")
+            val size = asset.optLong("size")
+            if (!digest.matches(Regex("sha256:[a-f0-9]{64}")) || size !in 1..maxBytes) continue
+            best = Release(tag, digest.substringAfter(':'), size,
                 release.optString("body").substringBefore("APK SHA-256").trim().take(1200))
         }
     }
@@ -134,31 +147,120 @@ private suspend fun download(context: Context, release: Release, progress: (Int)
     } finally { part.delete() }
 }
 
+private const val hourMs = 3_600_000L
+
+internal fun updateDue(now: Long, last: Long, failed: Boolean): Boolean =
+    last <= 0 || now < last || now - last >= if (failed) hourMs else 24 * hourMs
+
+// One activity-scoped check for both the foreground trigger and the manual update page.
+internal class UpdateMonitor(app: Application) : AndroidViewModel(app) {
+    private val prefs by lazy { app.getSharedPreferences("github_updates", Context.MODE_PRIVATE) }
+    val version = installedVersion(app)
+    var automatic by mutableStateOf(true)
+        private set
+    var checking by mutableStateOf(false)
+        private set
+    var release by mutableStateOf<Release?>(null)
+        private set
+    var available by mutableStateOf<String?>(null)
+        private set
+    var unread by mutableStateOf(false)
+        private set
+    var error by mutableStateOf(false)
+        private set
+    private var lastSuccess = 0L
+
+    init {
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) { prefs.getString("latest", null) }
+            automatic = prefs.getBoolean("automatic", true)
+            if (lastSuccess == 0L) showTag(saved)
+        }
+    }
+
+    private fun showTag(tag: String?) {
+        available = tag?.takeIf { newer(it, version) }
+        unread = automatic && available != null && available != prefs.getString("seen", null)
+    }
+
+    fun toggleAutoCheck(value: Boolean) {
+        automatic = value
+        prefs.edit().putBoolean("automatic", value).apply()
+        showTag(available)
+    }
+
+    fun seen(tag: String) {
+        prefs.edit().putString("seen", tag).apply()
+        unread = false
+    }
+
+    fun check(manual: Boolean, force: Boolean = false) {
+        if (checking) return
+        val now = System.currentTimeMillis()
+        if (!manual && (!automatic || !updateDue(now, prefs.getLong("checked", 0L),
+                prefs.getBoolean("failed", false)))) return
+        if (manual && !force && !error && now - lastSuccess in 0L..60_000L) return
+        checking = true
+        error = false
+        viewModelScope.launch {
+            try {
+                val latest = withContext(Dispatchers.IO) { checkUpdates(version) }
+                lastSuccess = System.currentTimeMillis()
+                prefs.edit().putLong("checked", lastSuccess).putBoolean("failed", false)
+                    .putString("latest", latest?.tag).apply()
+                release = latest
+                showTag(latest?.tag)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                error = true
+                prefs.edit().putLong("checked", System.currentTimeMillis()).putBoolean("failed", true).apply()
+            } finally {
+                checking = false
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AutoCheckUpdates() {
+    val monitor: UpdateMonitor = viewModel()
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner, monitor) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            delay(4_000)
+            monitor.check(manual = false)
+        }
+    }
+}
+
 @Composable
 internal fun UpdatePage(close: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val version = remember { installedVersion(context) }
-    var release by remember { mutableStateOf<Release?>(null) }
-    var status by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    fun checkNow() {
-        busy = true
-        status = "正在检查 GitHub 发布版本…"
-        scope.launch {
-            try {
-                release = withContext(Dispatchers.IO) { checkUpdates(version) }
-                status = if (release == null) "已是最新版本" else "发现新版本"
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { status = "无法检查更新，请稍后重试或打开发布页" }
-            finally { busy = false }
-        }
+    val monitor: UpdateMonitor = viewModel()
+    val release = monitor.release
+    var progress by remember { mutableStateOf<String?>(null) }
+    var downloading by remember { mutableStateOf(false) }
+    val busy = downloading || monitor.checking
+    val status = progress ?: when {
+        monitor.checking -> "正在检查…"
+        monitor.error -> "检查失败，点此重试"
+        release != null -> "发现新版本"
+        else -> "已是最新版本"
     }
-    LaunchedEffect(Unit) { checkNow() }
+    LaunchedEffect(Unit) { monitor.check(manual = true) }
+    LaunchedEffect(release) { release?.let { monitor.seen(it.tag) } }
     SecondaryScreen("检查更新", close) {
         SettingsSection("聚·济") {
-            ActionCard("当前版本 · $version", status, "重新检查") { if (!busy) checkNow() }
-            ActionCard("GitHub 发布页", "查看所有版本与更新记录") {
+            ActionCard("当前版本 · ${monitor.version}", status, "重新检查") {
+                if (!busy) {
+                    progress = null
+                    monitor.check(manual = true, force = true)
+                }
+            }
+            SuperSwitch(monitor.automatic, monitor::toggleAutoCheck, "自动检查更新", summary = "打开应用时检查，每天一次")
+            ActionCard("GitHub 发布页", "") {
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/$project/releases"))) }
             }
         }
@@ -166,22 +268,22 @@ internal fun UpdatePage(close: () -> Unit) {
             Text(update.tag, style = fonts.title2, color = scheme.onSurface)
             Text(update.notes, style = fonts.body2, color = scheme.onSurfaceVariantSummary)
             HyperChip("下载并安装 · ${update.size/1048576} MB", Modifier.fillMaxWidth(), ChipAction.Primary, enabled = !busy) {
-                busy = true
+                downloading = true
                 scope.launch {
                     try {
-                        val apk = withContext(Dispatchers.IO) { download(context, update) { status = "下载中 · $it%" } }
+                        val apk = withContext(Dispatchers.IO) { download(context, update) { progress = "下载中 · $it%" } }
                         if (!context.packageManager.canRequestPackageInstalls()) {
-                            status = "校验通过。允许安装后请返回并再次点安装"
+                            progress = "校验通过。允许安装后请返回并再次点安装"
                             context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")))
                         } else {
                             val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", apk)
                             context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive")
                                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                            status = "已校验，请在系统中确认安装"
+                            progress = "已校验，请在系统中确认安装"
                         }
                     } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { status = "下载、校验或安装失败，请重试或查看发布页" }
-                    finally { busy = false }
+                    catch (_: Exception) { progress = "下载、校验或安装失败，请重试或查看发布页" }
+                    finally { downloading = false }
                 }
             }
         }
